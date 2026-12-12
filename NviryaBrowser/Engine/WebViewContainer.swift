@@ -1,0 +1,672 @@
+import SwiftUI
+import WebKit
+import UIKit
+
+/// Manages pooled WKWebView instances per tab, JS bridge messages, DevTools streams,
+/// live thumbnails, Element Picker, Reader Mode, Screenshots, and WebArchive exports.
+@MainActor
+final class WebViewManager: NSObject, ObservableObject {
+    weak var appState: AppState?
+
+    // Per-tab WebViews & Live Thumbnails (#3)
+    private var webViews: [UUID: WKWebView] = [:]
+    @Published var thumbnails: [UUID: UIImage] = [:]
+
+    // Active WebView Reactive State
+    @Published var canGoBack: Bool = false
+    @Published var canGoForward: Bool = false
+    @Published var isLoading: Bool = false
+    @Published var estimatedProgress: Double = 0
+    @Published var currentTLS: TLSInfo = TLSInfo()
+    @Published var isToolbarHiddenByScroll: Bool = false
+
+    // Safe Browsing & Pop-up Alerts (#29, #71)
+    @Published var safeBrowsingWarning: (tabID: UUID, url: URL, reason: String)?
+    @Published var blockedPopupCount: Int = 0
+
+    // Element Picker (#26)
+    @Published var isElementPickerActive: Bool = false
+    @Published var pickerSelectedSelector: String = ""
+    @Published var pickerDepth: Int = 0
+
+    // DevTools Live Buffers (#41–#60, #129)
+    @Published var consoleLogs: [ConsoleLogEntry] = []
+    @Published var networkLogs: [NetworkLogEntry] = []
+    @Published var isErudaVisible: Bool = false
+    @Published var viewportMetrics = ViewportMetrics()
+    @Published var performanceMetrics = PagePerformanceMetrics()
+    @Published var localStorageDump: [String: String] = [:]
+    @Published var sessionStorageDump: [String: String] = [:]
+    @Published var resourceEntries: [(name: String, initiator: String, durationMs: Int, size: Int)] = []
+    @Published var detectedMedia: [MediaItemInfo] = []
+    @Published var detectedImages: [PageImageInfo] = []
+    @Published var currentReaderArticle: ReaderArticle?
+
+    private var lastScrollOffsetY: CGFloat = 0
+    private var observations: [UUID: [NSKeyValueObservation]] = [:]
+
+    private lazy var bridgeScriptSource: String = {
+        guard let url = Bundle.main.url(forResource: "nvirya_bridge", withExtension: "js"),
+              let txt = try? String(contentsOf: url, encoding: .utf8) else { return "" }
+        return txt
+    }()
+
+    private lazy var adGuardLiteSource: String = {
+        guard let url = Bundle.main.url(forResource: "nvirya_adguard_lite", withExtension: "js"),
+              let txt = try? String(contentsOf: url, encoding: .utf8) else { return "" }
+        return txt
+    }()
+
+    func webView(for tab: BrowserTab) -> WKWebView {
+        if let existing = webViews[tab.id] {
+            return existing
+        }
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = tab.isPrivate ? .nonPersistent() : .default()
+        config.allowsInlineMediaPlayback = true
+        config.allowsPictureInPictureMediaPlayback = true // PiP (#96)
+        config.mediaTypesRequiringUserActionForPlayback = []
+
+        let ucc = WKUserContentController()
+        // Use weak proxy to avoid retain cycle
+        ucc.add(WeakScriptMessageHandler(delegate: self), name: "nviryaBridge")
+
+        if !bridgeScriptSource.isEmpty {
+            ucc.addUserScript(WKUserScript(source: bridgeScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        }
+        if let appState, appState.settings.adBlockEnabled, !adGuardLiteSource.isEmpty {
+            ucc.addUserScript(WKUserScript(source: adGuardLiteSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        }
+        if let ruleList = appState?.adBlock.compiledRuleList, appState?.settings.adBlockEnabled == true {
+            ucc.add(ruleList)
+        }
+
+        // Inject enabled Userscripts (#120)
+        if let scripts = appState?.userscripts {
+            for script in scripts where script.isEnabled {
+                let time: WKUserScriptInjectionTime = script.runAtDocumentStart ? .atDocumentStart : .atDocumentEnd
+                ucc.addUserScript(WKUserScript(source: script.code, injectionTime: time, forMainFrameOnly: true))
+            }
+        }
+
+        config.userContentController = ucc
+
+        let wv = WKWebView(frame: .zero, configuration: config)
+        wv.navigationDelegate = self
+        wv.uiDelegate = self
+        wv.allowsBackForwardNavigationGestures = true // Navigation Gestures (#20)
+        wv.scrollView.delegate = self
+        wv.isOpaque = false
+        wv.backgroundColor = .systemBackground
+        if let ua = tab.devicePreset.userAgent {
+            wv.customUserAgent = ua
+        }
+
+        webViews[tab.id] = wv
+        observeWebView(wv, tabID: tab.id)
+
+        if let url = tab.url {
+            wv.load(URLRequest(url: url))
+        }
+        return wv
+    }
+
+    func removeWebView(for tabID: UUID) {
+        observations[tabID]?.forEach { $0.invalidate() }
+        observations.removeValue(forKey: tabID)
+        webViews[tabID]?.configuration.userContentController.removeScriptMessageHandler(forName: "nviryaBridge")
+        webViews.removeValue(forKey: tabID)
+        thumbnails.removeValue(forKey: tabID)
+    }
+
+    func activeWebView() -> WKWebView? {
+        guard let id = appState?.activeTabID else { return nil }
+        return webViews[id]
+    }
+
+    func syncActiveState(for tabID: UUID?) {
+        guard let tabID, let wv = webViews[tabID] else {
+            canGoBack = false
+            canGoForward = false
+            isLoading = false
+            estimatedProgress = 0
+            return
+        }
+        canGoBack = wv.canGoBack
+        canGoForward = wv.canGoForward
+        isLoading = wv.isLoading
+        estimatedProgress = wv.estimatedProgress
+        updateTLSInfo(for: wv)
+    }
+
+    // MARK: - Navigation Actions
+
+    func load(url: URL, in tabID: UUID) {
+        guard let appState, let tab = appState.tabs.first(where: { $0.id == tabID }) else { return }
+        if appState.settings.safeBrowsingEnabled, let warning = appState.adBlock.isSuspiciousURL(url) {
+            safeBrowsingWarning = (tabID, url, warning)
+            HapticsManager.shared.warning()
+            return
+        }
+        let cleaned = appState.applyTrackingCleanupIfNeeded(url)
+        appState.updateTab(id: tabID, urlString: cleaned.absoluteString)
+        let wv = webView(for: tab)
+        var req = URLRequest(url: cleaned)
+        // Apply Request Header Overrides (#128) for main navigation
+        if let host = cleaned.host {
+            let prof = appState.profile(forDomain: host)
+            for (k, v) in prof.headerOverrides where !k.isEmpty {
+                req.setValue(v, forHTTPHeaderField: k)
+            }
+        }
+        wv.load(req)
+    }
+
+    func goBack() { activeWebView()?.goBack(); HapticsManager.shared.tap() }
+    func goForward() { activeWebView()?.goForward(); HapticsManager.shared.tap() }
+    func reload(bypassCache: Bool = false) {
+        guard let wv = activeWebView() else { return }
+        if bypassCache {
+            wv.reloadFromOrigin()
+        } else {
+            wv.reload()
+        }
+        HapticsManager.shared.tap()
+    }
+    func stopLoading() { activeWebView()?.stopLoading() }
+
+    func applyDevicePreset(_ preset: DevicePreset, for tabID: UUID) {
+        guard let appState, let idx = appState.tabs.firstIndex(where: { $0.id == tabID }) else { return }
+        appState.tabs[idx].devicePreset = preset
+        if let wv = webViews[tabID] {
+            wv.customUserAgent = preset.userAgent
+            wv.reload()
+        }
+        appState.saveState()
+    }
+
+    func toggleDarkModeInjection(for tabID: UUID) {
+        guard let appState, let idx = appState.tabs.firstIndex(where: { $0.id == tabID }) else { return }
+        appState.tabs[idx].isDarkModeInjected.toggle()
+        let enabled = appState.tabs[idx].isDarkModeInjected
+        webViews[tabID]?.evaluateJavaScript("window.__nvirya && window.__nvirya.configure({ darkMode: \(enabled ? "true" : "false") });")
+        HapticsManager.shared.select()
+    }
+
+    func toggleJavaScript(for tabID: UUID) {
+        guard let appState, let idx = appState.tabs.firstIndex(where: { $0.id == tabID }) else { return }
+        appState.tabs[idx].isJavaScriptEnabled.toggle()
+        webViews[tabID]?.reload()
+    }
+
+    // MARK: - Element Picker (#26)
+
+    func startElementPicker() {
+        isElementPickerActive = true
+        pickerSelectedSelector = ""
+        pickerDepth = 0
+        activeWebView()?.evaluateJavaScript("window.__nvirya && window.__nvirya.startPicker();")
+        HapticsManager.shared.pop()
+    }
+
+    func stopElementPicker() {
+        isElementPickerActive = false
+        pickerSelectedSelector = ""
+        activeWebView()?.evaluateJavaScript("window.__nvirya && window.__nvirya.stopPicker();")
+    }
+
+    func stepPickerDepth(_ delta: Int) {
+        activeWebView()?.evaluateJavaScript("window.__nvirya && window.__nvirya.stepPickerDepth(\(delta));") { [weak self] res, _ in
+            Task { @MainActor in
+                if let dict = res as? [String: Any] {
+                    self?.pickerSelectedSelector = dict["selector"] as? String ?? ""
+                    self?.pickerDepth = dict["depth"] as? Int ?? 0
+                }
+            }
+        }
+    }
+
+    func confirmPickerRule() {
+        guard let host = appState?.activeTab?.host, !host.isEmpty, !pickerSelectedSelector.isEmpty else { return }
+        appState?.addElementHidingSelector(pickerSelectedSelector, forDomain: host)
+        applySiteProfileRules(forHost: host, in: activeWebView())
+        stopElementPicker()
+    }
+
+    // MARK: - DevTools, Eruda, Reader Mode, Screenshots, WebArchive
+
+    func toggleEruda() {
+        isErudaVisible.toggle()
+        activeWebView()?.evaluateJavaScript("window.__nvirya && window.__nvirya.toggleEruda(\(isErudaVisible ? "true" : "false"));")
+        HapticsManager.shared.select()
+    }
+
+    func executeJS(_ code: String) async -> String {
+        guard let wv = activeWebView() else { return "No active page" }
+        do {
+            let result = try await wv.evaluateJavaScript(code)
+            return result.map { String(describing: $0) } ?? "undefined"
+        } catch {
+            return "Error: \(error.localizedDescription)"
+        }
+    }
+
+    func fetchPageSource() async -> String {
+        await executeJS("document.documentElement.outerHTML")
+    }
+
+    func refreshDevToolsSnapshot() async {
+        guard let wv = activeWebView() else { return }
+        do {
+            let raw = try await wv.evaluateJavaScript("window.__nvirya ? window.__nvirya.getDevToolsSnapshot() : null")
+            guard let dict = raw as? [String: Any] else { return }
+            if let vp = dict["viewport"] as? [String: Any] {
+                viewportMetrics = ViewportMetrics(
+                    width: vp["width"] as? Int ?? 0,
+                    height: vp["height"] as? Int ?? 0,
+                    dpr: vp["dpr"] as? Double ?? 1.0,
+                    scrollHeight: vp["scrollHeight"] as? Int ?? 0
+                )
+            }
+            if let perf = dict["performance"] as? [String: Any] {
+                performanceMetrics = PagePerformanceMetrics(
+                    ttfbMs: perf["ttfbMs"] as? Int ?? 0,
+                    domInteractiveMs: perf["domInteractiveMs"] as? Int ?? 0,
+                    fcpMs: perf["fcpMs"] as? Int ?? 0,
+                    loadEventMs: perf["loadEventMs"] as? Int ?? 0,
+                    resourceCount: perf["resourceCount"] as? Int ?? 0
+                )
+            }
+            localStorageDump = dict["localStorage"] as? [String: String] ?? [:]
+            sessionStorageDump = dict["sessionStorage"] as? [String: String] ?? [:]
+            if let resList = dict["resources"] as? [[String: Any]] {
+                resourceEntries = resList.map {
+                    (
+                        name: $0["name"] as? String ?? "",
+                        initiator: $0["initiator"] as? String ?? "",
+                        durationMs: $0["durationMs"] as? Int ?? 0,
+                        size: $0["size"] as? Int ?? 0
+                    )
+                }
+            }
+            if let mediaList = dict["media"] as? [[String: Any]] {
+                detectedMedia = mediaList.map {
+                    MediaItemInfo(
+                        index: $0["index"] as? Int ?? 0,
+                        tag: $0["tag"] as? String ?? "video",
+                        src: $0["src"] as? String ?? "",
+                        paused: $0["paused"] as? Bool ?? true,
+                        muted: $0["muted"] as? Bool ?? false,
+                        duration: $0["duration"] as? Double ?? 0,
+                        currentTime: $0["currentTime"] as? Double ?? 0,
+                        playbackRate: $0["playbackRate"] as? Double ?? 1.0
+                    )
+                }
+            }
+            if let imgList = dict["images"] as? [[String: Any]] {
+                detectedImages = imgList.map {
+                    PageImageInfo(
+                        src: $0["src"] as? String ?? "",
+                        alt: $0["alt"] as? String ?? "",
+                        width: $0["w"] as? Int ?? 0,
+                        height: $0["h"] as? Int ?? 0
+                    )
+                }
+            }
+        } catch {}
+    }
+
+    func controlMedia(index: Int, action: String, value: Double = 1.0) {
+        activeWebView()?.evaluateJavaScript("window.__nvirya && window.__nvirya.controlMedia(\(index), '\(action)', \(value));")
+        Task { await refreshDevToolsSnapshot() }
+    }
+
+    func extractReaderArticle() async -> ReaderArticle? {
+        guard let wv = activeWebView() else { return nil }
+        do {
+            let raw = try await wv.evaluateJavaScript("window.__nvirya ? window.__nvirya.extractReader() : null")
+            guard let dict = raw as? [String: Any] else { return nil }
+            let blocksRaw = dict["blocks"] as? [[String: Any]] ?? []
+            let blocks = blocksRaw.map {
+                ReaderArticle.Block(tag: $0["tag"] as? String ?? "p", text: $0["text"] as? String ?? "")
+            }
+            let article = ReaderArticle(
+                title: dict["title"] as? String ?? (wv.title ?? "Article"),
+                byline: dict["byline"] as? String ?? (wv.url?.host ?? ""),
+                urlString: dict["url"] as? String ?? (wv.url?.absoluteString ?? ""),
+                blocks: blocks
+            )
+            currentReaderArticle = article
+            return article
+        } catch {
+            return nil
+        }
+    }
+
+    func captureVisibleScreenshot() async -> UIImage? {
+        guard let wv = activeWebView() else { return nil }
+        return try? await wv.takeSnapshot(configuration: WKSnapshotConfiguration())
+    }
+
+    func captureFullPagePDFData() async -> Data? {
+        guard let wv = activeWebView() else { return nil }
+        let config = WKPDFConfiguration()
+        return try? await wv.pdf(configuration: config)
+    }
+
+    func exportWebArchive() async -> URL? {
+        guard let wv = activeWebView(), let appState else { return nil }
+        do {
+            let data = try await wv.createWebArchiveData()
+            let host = wv.url?.host ?? "page"
+            return appState.downloads.saveExportedData(data, filename: "\(host).webarchive", mime: "application/x-webarchive")
+        } catch {
+            return nil
+        }
+    }
+
+    func captureThumbnail(for tabID: UUID) {
+        guard let wv = webViews[tabID], wv.bounds.width > 10 else { return }
+        let cfg = WKSnapshotConfiguration()
+        cfg.snapshotWidth = 360
+        wv.takeSnapshot(with: cfg) { [weak self] img, _ in
+            Task { @MainActor in
+                if let img { self?.thumbnails[tabID] = img }
+            }
+        }
+    }
+
+    // MARK: - Internal Helpers
+
+    private func observeWebView(_ wv: WKWebView, tabID: UUID) {
+        let o1 = wv.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
+            Task { @MainActor in
+                if self?.appState?.activeTabID == tabID {
+                    self?.estimatedProgress = webView.estimatedProgress
+                }
+            }
+        }
+        let o2 = wv.observe(\.isLoading, options: [.new]) { [weak self] webView, _ in
+            Task { @MainActor in
+                if self?.appState?.activeTabID == tabID {
+                    self?.isLoading = webView.isLoading
+                    self?.canGoBack = webView.canGoBack
+                    self?.canGoForward = webView.canGoForward
+                }
+            }
+        }
+        let o3 = wv.observe(\.title, options: [.new]) { [weak self] webView, _ in
+            Task { @MainActor in
+                if let title = webView.title, !title.isEmpty {
+                    self?.appState?.updateTab(id: tabID, title: title)
+                }
+            }
+        }
+        observations[tabID] = [o1, o2, o3]
+    }
+
+    private func updateTLSInfo(for wv: WKWebView) {
+        guard let url = wv.url else {
+            currentTLS = TLSInfo()
+            return
+        }
+        let isHTTPS = url.scheme?.lowercased() == "https"
+        let hasTrust = wv.serverTrust != nil
+        currentTLS = TLSInfo(
+            isSecure: isHTTPS && (wv.hasOnlySecureContent || hasTrust),
+            host: url.host ?? "",
+            protocolVersion: isHTTPS ? "TLS (WebKit Verified)" : "Unencrypted HTTP",
+            issuerSummary: hasTrust ? "Valid X.509 Certificate Chain" : (isHTTPS ? "HTTPS Connection" : "No TLS Certificate"),
+            statusText: isHTTPS ? (wv.hasOnlySecureContent ? "Secure HTTPS" : "Mixed Content") : "Not Secure"
+        )
+    }
+
+    private func applySiteProfileRules(forHost host: String, in wv: WKWebView?) {
+        guard let wv, let appState, !host.isEmpty else { return }
+        let prof = appState.profile(forDomain: host)
+        if !prof.elementHidingSelectors.isEmpty,
+           let data = try? JSONSerialization.data(withJSONObject: prof.elementHidingSelectors),
+           let arr = String(data: data, encoding: .utf8) {
+            wv.evaluateJavaScript("window.__nvirya && window.__nvirya.hideSelectors(\(arr));")
+        }
+        if !prof.customCSS.isEmpty,
+           let data = try? JSONSerialization.data(withJSONObject: prof.customCSS),
+           let str = String(data: data, encoding: .utf8) {
+            wv.evaluateJavaScript("window.__nvirya && window.__nvirya.injectCSS(\(str), '__nvirya_site_css');")
+        }
+        if !prof.customJS.isEmpty {
+            wv.evaluateJavaScript(prof.customJS)
+        }
+        let cfgObj: [String: Any] = [
+            "clipboardGuard": appState.settings.clipboardGuardEnabled,
+            "antiFingerprint": appState.settings.antiFingerprintEnabled,
+            "headerOverrides": prof.headerOverrides
+        ]
+        if let cfgData = try? JSONSerialization.data(withJSONObject: cfgObj),
+           let cfgStr = String(data: cfgData, encoding: .utf8) {
+            wv.evaluateJavaScript("window.__nvirya && window.__nvirya.configure(\(cfgStr));")
+        }
+    }
+}
+
+// MARK: - Weak Script Message Proxy
+
+private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var delegate: WKScriptMessageHandler?
+    init(delegate: WKScriptMessageHandler) { self.delegate = delegate }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        delegate?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+// MARK: - WKScriptMessageHandler
+
+extension WebViewManager: WKScriptMessageHandler {
+    nonisolated func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any],
+              let type = body["type"] as? String else { return }
+        let payload = body["payload"] as? [String: Any] ?? [:]
+        let pageURL = body["url"] as? String ?? ""
+
+        Task { @MainActor in
+            let host = URL(string: pageURL)?.host ?? ""
+            switch type {
+            case "console":
+                let entry = ConsoleLogEntry(
+                    timestamp: Date(),
+                    level: payload["level"] as? String ?? "log",
+                    message: payload["message"] as? String ?? ""
+                )
+                self.consoleLogs.insert(entry, at: 0)
+                if self.consoleLogs.count > 250 { self.consoleLogs.removeLast() }
+
+            case "network":
+                let entry = NetworkLogEntry(
+                    timestamp: Date(),
+                    kind: payload["kind"] as? String ?? "fetch",
+                    method: payload["method"] as? String ?? "GET",
+                    url: payload["url"] as? String ?? "",
+                    status: payload["status"] as? Int ?? 0,
+                    durationMs: payload["durationMs"] as? Int ?? 0,
+                    mime: payload["mime"] as? String ?? ""
+                )
+                self.networkLogs.insert(entry, at: 0)
+                if self.networkLogs.count > 250 { self.networkLogs.removeLast() }
+
+            case "pickerSelected":
+                self.pickerSelectedSelector = payload["selector"] as? String ?? ""
+                self.pickerDepth = payload["depth"] as? Int ?? 0
+                HapticsManager.shared.select()
+
+            case "blobDownload":
+                let name = payload["filename"] as? String ?? "download.bin"
+                let mime = payload["mime"] as? String ?? "application/octet-stream"
+                let b64 = payload["base64"] as? String ?? ""
+                self.appState?.downloads.saveBlobDownload(filename: name, mime: mime, base64: b64)
+                self.appState?.showToast("Downloaded \(name)")
+
+            case "adblockStat":
+                let hidden = payload["cosmeticHidden"] as? Int ?? 1
+                self.appState?.adBlock.recordCosmeticHide(host: host, count: hidden)
+
+            case "privacyEvent":
+                let detail = payload["detail"] as? String ?? "Privacy event"
+                self.appState?.adBlock.appendLog(host: host, target: detail, action: .blocked, reason: "Privacy Guard")
+
+            default:
+                break
+            }
+        }
+    }
+}
+
+// MARK: - WKNavigationDelegate
+
+extension WebViewManager: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
+        if let tab = appState?.tabs.first(where: { webViews[$0.id] === webView }) {
+            let prof = appState?.profile(forDomain: navigationAction.request.url?.host ?? "")
+            preferences.allowsContentJavaScript = tab.isJavaScriptEnabled && (prof?.javaScriptEnabled ?? true)
+            preferences.preferredContentMode = tab.devicePreset.isDesktop ? .desktop : .mobile
+        }
+
+        guard let url = navigationAction.request.url else {
+            return (.allow, preferences)
+        }
+
+        // Custom URL Schemes (#116)
+        let scheme = (url.scheme ?? "").lowercased()
+        if !["http", "https", "about", "blob", "data", "file"].contains(scheme) {
+            if UIApplication.shared.canOpenURL(url) {
+                await UIApplication.shared.open(url)
+            }
+            return (.cancel, preferences)
+        }
+
+        // Ad/Tracker navigation block
+        if appState?.settings.adBlockEnabled == true,
+           let currentHost = webView.url?.host,
+           navigationAction.navigationType != .linkActivated,
+           appState?.adBlock.shouldBlockNavigationURL(url, currentHost: currentHost) == true {
+            return (.cancel, preferences)
+        }
+
+        return (.allow, preferences)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        if !navigationResponse.canShowMIMEType, let url = navigationResponse.response.url {
+            appState?.downloads.checkAndStartDownload(
+                url: url,
+                suggestedFilename: navigationResponse.response.suggestedFilename
+            )
+            return .cancel
+        }
+        return .allow
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard let appState,
+              let tabID = webViews.first(where: { $0.value === webView })?.key else { return }
+        let urlStr = webView.url?.absoluteString ?? ""
+        let title = webView.title ?? (webView.url?.host ?? "Page")
+        appState.updateTab(id: tabID, title: title, urlString: urlStr)
+        let isPrivate = appState.tabs.first(where: { $0.id == tabID })?.isPrivate ?? false
+        appState.recordHistory(title: title, urlString: urlStr, isPrivate: isPrivate)
+
+        if appState.activeTabID == tabID {
+            syncActiveState(for: tabID)
+            if appState.settings.devToolsAutoHide && isErudaVisible {
+                isErudaVisible = false
+            }
+        }
+        if let host = webView.url?.host {
+            applySiteProfileRules(forHost: host, in: webView)
+        }
+        if let tab = appState.tabs.first(where: { $0.id == tabID }), tab.isDarkModeInjected {
+            webView.evaluateJavaScript("window.__nvirya && window.__nvirya.configure({ darkMode: true });")
+        }
+        captureThumbnail(for: tabID)
+    }
+}
+
+// MARK: - WKUIDelegate (Pop-up Blocker #29, Background Tabs #4, Permissions #63–#65)
+
+extension WebViewManager: WKUIDelegate {
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard let url = navigationAction.request.url else { return nil }
+        if appState?.settings.popupBlockerEnabled == true && navigationAction.navigationType != .linkActivated {
+            blockedPopupCount += 1
+            appState?.adBlock.appendLog(host: webView.url?.host ?? "", target: url.host ?? url.absoluteString, action: .blocked, reason: "Pop-up Blocker")
+            return nil
+        }
+        // Open target="_blank" in a new tab cleanly
+        if let newTab = appState?.createNewTab(urlString: url.absoluteString, inBackground: false) {
+            return self.webView(for: newTab)
+        }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        guard let appState else { decisionHandler(.prompt); return }
+        let perm = appState.profile(forDomain: origin.host).permissions
+        let choice: SitePermission.PermissionChoice = (type == .microphone) ? perm.microphone : perm.camera
+        switch choice {
+        case .allow: decisionHandler(.grant)
+        case .deny: decisionHandler(.deny)
+        case .ask: decisionHandler(.prompt)
+        }
+    }
+}
+
+// MARK: - UIScrollViewDelegate (Toolbar Auto-hide #114)
+
+extension WebViewManager: UIScrollViewDelegate {
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard appState?.settings.toolbarAutoHide == true else {
+            if isToolbarHiddenByScroll { isToolbarHiddenByScroll = false }
+            return
+        }
+        let y = scrollView.contentOffset.y
+        let delta = y - lastScrollOffsetY
+        if y > 64 && delta > 14 && !isToolbarHiddenByScroll {
+            withAnimation(NVSpring.smooth) { isToolbarHiddenByScroll = true }
+        } else if (delta < -14 || y <= 20) && isToolbarHiddenByScroll {
+            withAnimation(NVSpring.smooth) { isToolbarHiddenByScroll = false }
+        }
+        lastScrollOffsetY = y
+    }
+}
+
+// MARK: - SwiftUI Wrapper
+
+struct WebViewRepresentable: UIViewRepresentable {
+    let tab: BrowserTab
+    @ObservedObject var manager: WebViewManager
+
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView()
+        container.backgroundColor = .systemBackground
+        attachWebView(to: container)
+        return container
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        attachWebView(to: uiView)
+    }
+
+    private func attachWebView(to container: UIView) {
+        let wv = manager.webView(for: tab)
+        if wv.superview !== container {
+            container.subviews.forEach { $0.removeFromSuperview() }
+            wv.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(wv)
+            NSLayoutConstraint.activate([
+                wv.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                wv.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                wv.topAnchor.constraint(equalTo: container.topAnchor),
+                wv.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+            ])
+        }
+    }
+}
