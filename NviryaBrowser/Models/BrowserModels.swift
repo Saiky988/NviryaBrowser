@@ -182,10 +182,60 @@ struct BrowserTab: Identifiable, Codable, Equatable {
     var devicePreset: DevicePreset = .automatic
     var isDarkModeInjected: Bool = false
     var isJavaScriptEnabled: Bool = true
+    var pageZoom: Double = 1.0
 
     var url: URL? { URL(string: urlString) }
     var host: String { url?.host ?? "" }
     var isStartPage: Bool { urlString.isEmpty }
+
+    init(
+        id: UUID = UUID(),
+        title: String = "Start Page",
+        urlString: String = "",
+        groupID: UUID? = nil,
+        isPrivate: Bool = false,
+        isPinned: Bool = false,
+        lastAccessed: Date = Date(),
+        devicePreset: DevicePreset = .automatic,
+        isDarkModeInjected: Bool = false,
+        isJavaScriptEnabled: Bool = true,
+        pageZoom: Double = 1.0
+    ) {
+        self.id = id
+        self.title = title
+        self.urlString = urlString
+        self.groupID = groupID
+        self.isPrivate = isPrivate
+        self.isPinned = isPinned
+        self.lastAccessed = lastAccessed
+        self.devicePreset = devicePreset
+        self.isDarkModeInjected = isDarkModeInjected
+        self.isJavaScriptEnabled = isJavaScriptEnabled
+        self.pageZoom = pageZoom
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "Start Page"
+        urlString = try c.decodeIfPresent(String.self, forKey: .urlString) ?? ""
+        groupID = try c.decodeIfPresent(UUID.self, forKey: .groupID)
+        isPrivate = try c.decodeIfPresent(Bool.self, forKey: .isPrivate) ?? false
+        isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        lastAccessed = try c.decodeIfPresent(Date.self, forKey: .lastAccessed) ?? Date()
+        devicePreset = try c.decodeIfPresent(DevicePreset.self, forKey: .devicePreset) ?? .automatic
+        isDarkModeInjected = try c.decodeIfPresent(Bool.self, forKey: .isDarkModeInjected) ?? false
+        isJavaScriptEnabled = try c.decodeIfPresent(Bool.self, forKey: .isJavaScriptEnabled) ?? true
+        pageZoom = try c.decodeIfPresent(Double.self, forKey: .pageZoom) ?? 1.0
+    }
+}
+
+struct RedirectPromptRequest: Identifiable, Equatable {
+    let id = UUID()
+    let sourceHost: String
+    let targetURL: URL
+    let kind: String // "popup" or "redirect"
+    let tabID: UUID
 }
 
 // MARK: - Bookmarks, History, Reading List, Shortcuts
@@ -470,6 +520,10 @@ struct BrowserSettings: Codable, Equatable {
     var toolbarItems: [ToolbarActionItem] = [.back, .forward, .adblock, .tabs, .commandPalette]
     var customHomeBackgroundFilename: String?
 
+    var redirectPromptEnabled: Bool = true
+    var hasAcceptedOnboarding: Bool = false
+    var siteZoomLevels: [String: Double] = [:]
+
     init() {}
 
     init(from decoder: Decoder) throws {
@@ -509,6 +563,10 @@ struct BrowserSettings: Codable, Equatable {
 
         toolbarItems = try c.decodeIfPresent([ToolbarActionItem].self, forKey: .toolbarItems) ?? [.back, .forward, .adblock, .tabs, .commandPalette]
         customHomeBackgroundFilename = try c.decodeIfPresent(String.self, forKey: .customHomeBackgroundFilename)
+
+        redirectPromptEnabled = try c.decodeIfPresent(Bool.self, forKey: .redirectPromptEnabled) ?? true
+        hasAcceptedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasAcceptedOnboarding) ?? false
+        siteZoomLevels = try c.decodeIfPresent([String: Double].self, forKey: .siteZoomLevels) ?? [:]
     }
 }
 

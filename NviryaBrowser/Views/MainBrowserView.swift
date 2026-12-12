@@ -38,6 +38,22 @@ struct MainBrowserView: View {
                 FloatingButtonsOverlayView()
             }
 
+            if !appState.floatingTabIDs.isEmpty {
+                FloatingTabsOverlayView()
+                    .zIndex(40)
+            }
+
+            if let redirectReq = appState.activeRedirectPrompt {
+                VStack {
+                    Spacer()
+                    RedirectPromptBannerView(request: redirectReq)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, appState.settings.toolbarPosition == .bottom && !appState.settings.isDesktopWindowMode ? 76 : 18)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(55)
+            }
+
             if let toast = appState.toastMessage {
                 VStack {
                     Text(toast)
@@ -67,7 +83,10 @@ struct MainBrowserView: View {
             }
         }
         .sheet(item: $appState.activeSheet) { sheet in
-            BrowserSheetRouterView(sheet: sheet)
+            BrowserSheetRouterView(sheet: sheet, onShare: { items in
+                shareItems = items
+                showShareSheet = true
+            })
         }
         .sheet(isPresented: $showShareSheet) {
             ActivityShareSheet(items: shareItems)
@@ -80,6 +99,7 @@ struct MainBrowserView: View {
 
 private struct BrowserSheetRouterView: View {
     let sheet: AppState.ActiveSheet
+    let onShare: ([Any]) -> Void
 
     var body: some View {
         switch sheet {
@@ -99,6 +119,9 @@ private struct BrowserSheetRouterView: View {
         case .qrGenerator(let url): QRCodeGeneratorSheet(urlString: url)
         case .imageViewer(let url): ImageViewerSheet(imageURL: url)
         case .quickTranslate(let txt): QuickTranslateSheet(sourceText: txt)
+        case .pageMenu: PageMenuSheetView(onShare: onShare)
+        case .privacyNotice: PrivacyNoticeDocumentView()
+        case .termsOfUse: TermsOfUseDocumentView()
         }
     }
 }
@@ -162,8 +185,12 @@ private struct BrowserCanvasView: View {
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
-                // Top Bar Mode (full or Safari-style compact domain bar when scrolled)
-                if appState.settings.toolbarPosition == .top && !appState.isSplitViewEnabled {
+                // Native PC Browser Chrome (Desktop Tab Strip + Desktop Toolbar — works in BOTH Portrait & Landscape)
+                if appState.settings.isDesktopWindowMode && !appState.isSplitViewEnabled {
+                    PCBrowserChromeBarView()
+                        .background(.ultraThinMaterial)
+                        .overlay(alignment: .bottom) { NVDivider() }
+                } else if appState.settings.toolbarPosition == .top && !appState.isSplitViewEnabled {
                     if webManager.isToolbarHiddenByScroll && appState.activeTab?.isStartPage == false {
                         TopCompactDomainHeaderView()
                             .transition(.opacity)
@@ -210,8 +237,8 @@ private struct BrowserCanvasView: View {
             }
             .animation(NVSpring.smooth, value: webManager.isToolbarHiddenByScroll)
 
-            // Bottom Floating Bar Mode (with clean safe-area clearance, never clipped!)
-            if appState.settings.toolbarPosition == .bottom && !appState.isSplitViewEnabled && !webManager.isElementPickerActive {
+            // Bottom Floating Bar Mode (hidden in PC Browser Mode because PC uses top desktop chrome)
+            if !appState.settings.isDesktopWindowMode && appState.settings.toolbarPosition == .bottom && !appState.isSplitViewEnabled && !webManager.isElementPickerActive {
                 VStack {
                     Spacer()
                     if webManager.isToolbarHiddenByScroll && appState.activeTab?.isStartPage == false {
@@ -409,8 +436,17 @@ private struct UnifiedCompactBarView: View {
                 }
                 .buttonStyle(NVSpringButtonStyle())
 
-                PageActionsMenuView(onShare: onShare)
-                    .frame(width: 34, height: 38)
+                Button {
+                    appState.activeSheet = .pageMenu
+                    HapticsManager.shared.tap()
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(NVSpringButtonStyle())
             }
             .padding(.horizontal, 4)
             .nvGlassCapsule()
@@ -596,10 +632,17 @@ private struct SplitViewWorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 2) {
-                splitPaneColumn(tab: primary, isPrimary: true)
-                Rectangle().fill(Color.primary.opacity(0.14)).frame(width: 1.5)
-                splitPaneColumn(tab: secondary, isPrimary: false)
+            GeometryReader { geo in
+                let paneWidth = max(120, (geo.size.width - 1.5) / 2.0)
+                HStack(spacing: 0) {
+                    splitPaneColumn(tab: primary, isPrimary: true)
+                        .frame(width: paneWidth, height: geo.size.height)
+                        .clipped()
+                    Rectangle().fill(Color.primary.opacity(0.16)).frame(width: 1.5, height: geo.size.height)
+                    splitPaneColumn(tab: secondary, isPrimary: false)
+                        .frame(width: paneWidth, height: geo.size.height)
+                        .clipped()
+                }
             }
 
             HStack(spacing: 10) {
@@ -1158,4 +1201,290 @@ struct ActivityShareSheet: UIViewControllerRepresentable {
         UIActivityViewController(activityItems: items, applicationActivities: nil)
     }
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+
+// MARK: - Native PC Browser Chrome (Desktop Tab Strip + Desktop Navigation Bar)
+
+private struct PCBrowserChromeBarView: View {
+    @EnvironmentObject var appState: AppState
+    @EnvironmentObject var webManager: WebViewManager
+
+    private var lang: AppLanguage { appState.settings.language }
+    private var zoomPercent: Int { Int((appState.currentZoom(for: appState.activeTab) * 100).rounded()) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Row 1: Native Desktop Horizontal Tab Strip
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(appState.visibleTabs) { tab in
+                        let isActive = tab.id == appState.activeTabID
+                        HStack(spacing: 6) {
+                            if tab.isStartPage {
+                                Image(systemName: tab.isPrivate ? "hand.raised.fill" : "safari")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(tab.isPrivate ? Color.purple : appState.settings.accent.color)
+                            } else {
+                                WebsiteFaviconView(
+                                    urlString: tab.urlString,
+                                    fallbackSymbol: "globe",
+                                    size: 14,
+                                    tint: appState.settings.accent.color
+                                )
+                            }
+
+                            Text(tab.title.isEmpty ? L10n.t("start_page", lang: lang) : tab.title)
+                                .font(.system(size: 11.5, weight: isActive ? .semibold : .regular))
+                                .lineLimit(1)
+                                .frame(maxWidth: 118, alignment: .leading)
+
+                            Button {
+                                webManager.removeWebView(for: tab.id)
+                                appState.closeTab(id: tab.id)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 18, height: 18)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(
+                            isActive ? Color(uiColor: .systemBackground) : Color.secondary.opacity(0.10),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(isActive ? appState.settings.accent.color.opacity(0.45) : Color.clear, lineWidth: 1)
+                        )
+                        .onTapGesture {
+                            withAnimation(NVSpring.snappy) {
+                                appState.activeTabID = tab.id
+                            }
+                            HapticsManager.shared.select()
+                        }
+                    }
+
+                    Button {
+                        _ = appState.createNewTab()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 12, weight: .bold))
+                            .frame(width: 26, height: 26)
+                            .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(NVSpringButtonStyle())
+                }
+                .padding(.horizontal, 8)
+                .padding(.top, 4)
+                .padding(.bottom, 4)
+            }
+
+            NVDivider()
+
+            // Row 2: Compact Desktop Navigation & Tools Toolbar
+            HStack(spacing: 6) {
+                Button { webManager.goBack() } label: {
+                    Image(systemName: "chevron.backward")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(width: 28, height: 28)
+                        .foregroundStyle(webManager.canGoBack ? Color.primary : Color.secondary.opacity(0.35))
+                }
+                .disabled(!webManager.canGoBack)
+
+                Button { webManager.goForward() } label: {
+                    Image(systemName: "chevron.forward")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(width: 28, height: 28)
+                        .foregroundStyle(webManager.canGoForward ? Color.primary : Color.secondary.opacity(0.35))
+                }
+                .disabled(!webManager.canGoForward)
+
+                Button {
+                    if webManager.isLoading { webManager.stopLoading() } else { webManager.reload() }
+                } label: {
+                    Image(systemName: webManager.isLoading ? "xmark" : "arrow.clockwise")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .frame(width: 28, height: 28)
+                }
+
+                // Desktop Omnibox Address Bar
+                HStack(spacing: 6) {
+                    Button { appState.activeSheet = .adBlock } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: appState.settings.adBlockEnabled ? "shield.lefthalf.filled" : "shield.slash")
+                                .font(.system(size: 11.5, weight: .semibold))
+                            if appState.adBlock.totalBlockedCount > 0 {
+                                Text("\(appState.adBlock.totalBlockedCount)")
+                                    .font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                            }
+                        }
+                        .foregroundStyle(appState.settings.adBlockEnabled ? appState.settings.accent.color : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        appState.addressBarTargetTabID = appState.activeTabID
+                        appState.activeCover = .addressOverlay
+                    } label: {
+                        HStack(spacing: 4) {
+                            if let active = appState.activeTab, !active.isStartPage {
+                                Image(systemName: webManager.currentTLS.isSecure ? "lock.fill" : "exclamationmark.triangle.fill")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(webManager.currentTLS.isSecure ? Color.secondary : Color.orange)
+                            }
+                            Text(appState.activeTab?.urlString.isEmpty == false ? (appState.activeTab?.urlString ?? "") : L10n.t("search_placeholder", lang: lang))
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(appState.activeTab?.isStartPage == true ? Color.secondary : Color.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    // Quick Zoom Pill
+                    Button {
+                        appState.activeSheet = .pageMenu
+                    } label: {
+                        Text("\(zoomPercent)%")
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.secondary.opacity(0.14), in: Capsule())
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 30)
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                // Quick Desktop Tool Buttons
+                if let tab = appState.activeTab {
+                    Button {
+                        appState.popOutToFloatingBubble(tabID: tab.id)
+                    } label: {
+                        Image(systemName: "bubble.left.and.bubble.right")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(NVSpringButtonStyle())
+                }
+
+                Button {
+                    withAnimation(NVSpring.bouncy) {
+                        appState.secondaryTabID = appState.visibleTabs.first(where: { $0.id != appState.activeTabID })?.id ?? appState.createNewTab(inBackground: true).id
+                        appState.isSplitViewEnabled = true
+                    }
+                } label: {
+                    Image(systemName: "rectangle.split.2x1")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(NVSpringButtonStyle())
+
+                Button {
+                    appState.activeSheet = .pageMenu
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 30, height: 30)
+                }
+                .buttonStyle(NVSpringButtonStyle())
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+        }
+    }
+}
+
+// MARK: - Interactive Redirect / Popup Notice Banner (from v12_0_0.js UX)
+
+private struct RedirectPromptBannerView: View {
+    let request: RedirectPromptRequest
+    @EnvironmentObject var appState: AppState
+    @EnvironmentObject var webManager: WebViewManager
+
+    private var lang: AppLanguage { appState.settings.language }
+    private func tr(_ key: String) -> String { L10n.t(key, lang: lang) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: request.kind == "popup" ? "rectangle.badge.xmark" : "arrow.uturn.right.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.orange)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(request.kind == "popup" ? tr("blocked_popup") : tr("blocked_redirect"))
+                        .font(.caption.weight(.bold))
+                    Text(request.targetURL.host ?? request.targetURL.absoluteString)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                Button {
+                    withAnimation(NVSpring.snappy) {
+                        appState.activeRedirectPrompt = nil
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .background(Color.secondary.opacity(0.14), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    let target = request.targetURL
+                    let isPriv = appState.tabs.first(where: { $0.id == request.tabID })?.isPrivate ?? appState.isPrivateMode
+                    withAnimation(NVSpring.snappy) {
+                        appState.activeRedirectPrompt = nil
+                    }
+                    let newTab = appState.createNewTab(urlString: target.absoluteString, isPrivate: isPriv)
+                    webManager.load(url: target, in: newTab.id)
+                } label: {
+                    Text(tr("open_link"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(appState.settings.accent.color, in: Capsule())
+                }
+                .buttonStyle(NVSpringButtonStyle())
+
+                if !request.sourceHost.isEmpty {
+                    Button {
+                        let target = request.targetURL
+                        let isPriv = appState.tabs.first(where: { $0.id == request.tabID })?.isPrivate ?? appState.isPrivateMode
+                        appState.allowRedirectHost(request.sourceHost)
+                        let newTab = appState.createNewTab(urlString: target.absoluteString, isPrivate: isPriv)
+                        webManager.load(url: target, in: newTab.id)
+                    } label: {
+                        Text(tr("allow_host"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color.secondary.opacity(0.15), in: Capsule())
+                    }
+                    .buttonStyle(NVSpringButtonStyle())
+                }
+                Spacer()
+            }
+        }
+        .padding(12)
+        .nvGlassCard(cornerRadius: 16, interactive: true)
+    }
 }

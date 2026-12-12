@@ -226,38 +226,19 @@ struct SelectAllAddressField: UIViewRepresentable {
     }
 }
 
-// MARK: - Orientation Manager (Thread-Safe, Zero MainActor Launch Crash!)
+// MARK: - Orientation Manager (Supports BOTH Portrait & Landscape in All Modes)
 
 enum OrientationManager {
-    private static let lock = NSLock()
-    private nonisolated(unsafe) static var _isDesktopLandscapeLocked: Bool = false
-
-    static var isDesktopLandscapeLocked: Bool {
-        get {
-            lock.lock()
-            defer { lock.unlock() }
-            return _isDesktopLandscapeLocked
-        }
-        set {
-            lock.lock()
-            _isDesktopLandscapeLocked = newValue
-            lock.unlock()
-        }
-    }
-
     static var currentMask: UIInterfaceOrientationMask {
-        isDesktopLandscapeLocked ? .landscape : .allButUpsideDown
+        .allButUpsideDown
     }
 
     @MainActor
     static func applyDesktopMode(_ enabled: Bool) {
-        isDesktopLandscapeLocked = enabled
+        // PC Mode explicitly supports both Portrait AND Landscape freely!
         guard let scene = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
             .first else { return }
-        let mask: UIInterfaceOrientationMask = enabled ? .landscape : .allButUpsideDown
-        let prefs = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: mask)
-        scene.requestGeometryUpdate(prefs) { _ in }
         for window in scene.windows {
             window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
         }
@@ -274,8 +255,55 @@ struct NVDivider: View {
     }
 }
 
+// MARK: - High-Performance In-Memory Favicon Cache (Zero Start Page Lag)
 
-// MARK: - Real Website Favicon View (Google S2 Favicons API with SF Symbol Fallback)
+@MainActor
+final class FaviconImageCache {
+    static let shared = FaviconImageCache()
+    private let cache = NSCache<NSString, UIImage>()
+    private var inFlight: [String: Task<UIImage?, Never>] = [:]
+
+    private init() {
+        cache.countLimit = 180
+        cache.totalCostLimit = 16 * 1024 * 1024
+    }
+
+    func cachedImage(forHost host: String) -> UIImage? {
+        cache.object(forKey: host as NSString)
+    }
+
+    func loadImage(forHost host: String) async -> UIImage? {
+        if let existing = cache.object(forKey: host as NSString) {
+            return existing
+        }
+        if let task = inFlight[host] {
+            return await task.value
+        }
+        let task = Task<UIImage?, Never> {
+            guard let url = URL(string: "https://www.google.com/s2/favicons?sz=128&domain=\(host)") else {
+                return nil
+            }
+            var req = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 6)
+            req.httpShouldHandleCookies = false
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode),
+                  let img = UIImage(data: data) else {
+                return nil
+            }
+            return img
+        }
+        inFlight[host] = task
+        let result = await task.value
+        inFlight.removeValue(forKey: host)
+        if let result {
+            cache.setObject(result, forKey: host as NSString)
+        }
+        return result
+    }
+}
+
+// MARK: - Real Website Favicon View (Cached, Zero-Lag, SF Symbol Fallback)
 
 struct WebsiteFaviconView: View {
     let urlString: String
@@ -283,35 +311,37 @@ struct WebsiteFaviconView: View {
     var size: CGFloat = 30
     var tint: Color = .accentColor
 
-    private var faviconURL: URL? {
-        guard let host = URL(string: urlString)?.host, !host.isEmpty else { return nil }
-        return URL(string: "https://www.google.com/s2/favicons?sz=128&domain=\(host)")
+    @State private var loadedImage: UIImage?
+
+    private var host: String {
+        URL(string: urlString)?.host?.lowercased() ?? ""
     }
 
     var body: some View {
         Group {
-            if let faviconURL {
-                AsyncImage(url: faviconURL) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: size, height: size)
-                            .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
-                    default:
-                        Image(systemName: fallbackSymbol)
-                            .font(.system(size: size * 0.68, weight: .medium))
-                            .foregroundStyle(tint)
-                            .frame(width: size, height: size)
-                    }
-                }
+            if let img = loadedImage ?? (host.isEmpty ? nil : FaviconImageCache.shared.cachedImage(forHost: host)) {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
             } else {
                 Image(systemName: fallbackSymbol)
                     .font(.system(size: size * 0.68, weight: .medium))
                     .foregroundStyle(tint)
                     .frame(width: size, height: size)
             }
+        }
+        .task(id: host) {
+            guard !host.isEmpty else {
+                loadedImage = nil
+                return
+            }
+            if let cached = FaviconImageCache.shared.cachedImage(forHost: host) {
+                loadedImage = cached
+                return
+            }
+            loadedImage = await FaviconImageCache.shared.loadImage(forHost: host)
         }
     }
 }

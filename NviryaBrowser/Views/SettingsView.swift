@@ -16,8 +16,8 @@ struct SettingsView: View {
     private func tr(_ key: String) -> String { L10n.t(key, lang: lang) }
 
     private var appVersionDisplay: String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.5"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "5"
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "6"
         return "\(short) (\(build))"
     }
 
@@ -162,7 +162,7 @@ struct SettingsView: View {
                             NVSettingsIcon(symbol: "desktopcomputer", color: .cyan)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(tr("desktop_mode"))
-                                Text("PC viewport scale + Desktop UA + Landscape")
+                                Text(tr("pc_mode_desc"))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
@@ -179,7 +179,7 @@ struct SettingsView: View {
                                     .font(.subheadline.monospacedDigit().weight(.semibold))
                                     .foregroundStyle(appState.settings.accent.color)
                             }
-                            Slider(value: $appState.settings.desktopPageZoom, in: 0.50...1.15, step: 0.05) { editing in
+                            Slider(value: $appState.settings.desktopPageZoom, in: 0.50...3.00, step: 0.05) { editing in
                                 if !editing {
                                     webManager.applyDesktopViewportScale(enabled: true, zoom: appState.settings.desktopPageZoom)
                                     appState.saveState()
@@ -240,6 +240,18 @@ struct SettingsView: View {
 
                 // Privacy & Security (Working Quad9 + AdGuard RFC 8484 DoH!)
                 Section(tr("privacy_security")) {
+                    Toggle(isOn: $appState.settings.redirectPromptEnabled) {
+                        HStack(spacing: 12) {
+                            NVSettingsIcon(symbol: "arrow.uturn.right.circle.fill", color: .orange)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(tr("redirect_prompt_toggle"))
+                                Text(tr("redirect_prompt_desc"))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+
                     Toggle(isOn: $appState.settings.lockPrivateTabsWithFaceID) {
                         HStack(spacing: 12) {
                             NVSettingsIcon(symbol: "faceid", color: .green)
@@ -327,14 +339,29 @@ struct SettingsView: View {
                     }
                 }
 
-                // About Section (Complete Developer Credits + Version 1.0.5 (5))
+                // About Section (No Bundle ID, includes Privacy Notice & Terms of Use)
                 Section(tr("about")) {
                     LabeledContent(tr("developer"), value: "Saiky988 (Tuấn Khang)")
                     Link(destination: URL(string: "mailto:support@nvirya.com")!) {
                         LabeledContent(tr("support"), value: "support@nvirya.com")
                     }
-                    LabeledContent(tr("bundle_id"), value: "com.nvirya.browser")
                     LabeledContent(tr("version"), value: appVersionDisplay)
+                    NavigationLink {
+                        PrivacyNoticeDocumentView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            NVSettingsIcon(symbol: "hand.raised.fill", color: .blue)
+                            Text(tr("privacy_notice"))
+                        }
+                    }
+                    NavigationLink {
+                        TermsOfUseDocumentView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            NVSettingsIcon(symbol: "doc.text.fill", color: .gray)
+                            Text(tr("terms_of_use"))
+                        }
+                    }
                 }
             }
             .listStyle(.insetGrouped)

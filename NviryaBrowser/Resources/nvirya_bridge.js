@@ -449,4 +449,48 @@
       return 'loading';
     }
   };
+
+  // --- 10. AdGuard Telemetry Bridge (Feeds Real Stats to Nvirya Shield) ---
+  var reportedHiddenNodes = new WeakSet();
+  var adUrlPattern = /(?:doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google|googletagmanager\.com|google-analytics\.com|connect\.facebook\.net|pixel\.facebook\.com|amazon-adsystem\.com|adnxs\.com|taboola\.com|outbrain\.com|criteo\.|pubmatic\.com|rubiconproject\.com|openx\.net|popads\.net|popcash\.net|propellerads\.com|exoclick\.com|mgid\.com|hotjar\.com|clarity\.ms|scorecardresearch\.com|quantserve\.com|adsterra|monetag)/i;
+
+  function scanHiddenAdNodes() {
+    try {
+      var nodes = document.querySelectorAll('[data-nvirya-hidden], ins.adsbygoogle, [id^="google_ads_iframe"]');
+      var newlyCounted = 0;
+      for (var i = 0; i < nodes.length; i++) {
+        if (!reportedHiddenNodes.has(nodes[i])) {
+          reportedHiddenNodes.add(nodes[i]);
+          newlyCounted++;
+        }
+      }
+      if (newlyCounted > 0) {
+        post('adblockStat', { cosmeticHidden: newlyCounted });
+      }
+    } catch (_) {}
+  }
+
+  // Also observe blocked third-party ad/tracker resources via PerformanceObserver
+  try {
+    if (typeof PerformanceObserver === 'function') {
+      var seenRes = new Set();
+      var po = new PerformanceObserver(function(list) {
+        var entries = list.getEntries();
+        for (var i = 0; i < entries.length; i++) {
+          var name = String(entries[i].name || '');
+          if (name && !seenRes.has(name) && adUrlPattern.test(name)) {
+            seenRes.add(name);
+            if (entries[i].transferSize === 0 && entries[i].decodedBodySize === 0) {
+              post('adblockNetwork', { target: name.slice(0, 180), reason: 'Content Rule / AdGuard' });
+            }
+          }
+        }
+      });
+      po.observe({ type: 'resource', buffered: true });
+    }
+  } catch (_) {}
+
+  window.addEventListener('DOMContentLoaded', function() { setTimeout(scanHiddenAdNodes, 600); });
+  window.addEventListener('load', function() { setTimeout(scanHiddenAdNodes, 1200); });
+  setTimeout(scanHiddenAdNodes, 2500);
 })();

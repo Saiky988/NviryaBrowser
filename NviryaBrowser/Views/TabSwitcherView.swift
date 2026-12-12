@@ -223,11 +223,13 @@ struct TabSwitcherView: View {
         return VStack(spacing: 0) {
             // Preview Thumbnail with Floating Easy-Tap Close Pill
             ZStack(alignment: .topTrailing) {
-                Group {
+                GeometryReader { thumbGeo in
                     if let thumb = webManager.thumbnails[tab.id] {
                         Image(uiImage: thumb)
                             .resizable()
                             .scaledToFill()
+                            .frame(width: thumbGeo.size.width, height: thumbGeo.size.height, alignment: .top)
+                            .clipped()
                     } else {
                         VStack(spacing: 8) {
                             if tab.isStartPage {
@@ -305,6 +307,12 @@ struct TabSwitcherView: View {
             dismiss()
         }
         .contextMenu {
+            Button(L10n.t("popout_bubble", lang: appState.settings.language), systemImage: "bubble.left.and.bubble.right") {
+                dismiss()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    appState.popOutToFloatingBubble(tabID: tab.id)
+                }
+            }
             Button(tab.isPinned ? "Unpin Tab" : "Pin Tab", systemImage: tab.isPinned ? "pin.slash" : "pin") {
                 appState.togglePinTab(id: tab.id)
             }

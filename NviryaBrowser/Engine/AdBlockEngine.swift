@@ -9,6 +9,45 @@ final class AdBlockEngine: ObservableObject {
     @Published var blockedTrackerCount: Int = 0
     @Published var hiddenCosmeticCount: Int = 0
     @Published var cleanedTrackingURLCount: Int = 0
+    @Published var blockedPopupCount: Int = 0
+
+    var totalBlockedCount: Int {
+        blockedNetworkCount + hiddenCosmeticCount + blockedPopupCount
+    }
+
+    private let statsKey = "com.nvirya.browser.adblock.stats.v1"
+
+    init() {
+        loadStats()
+    }
+
+    private func loadStats() {
+        let d = UserDefaults.standard
+        blockedNetworkCount = d.integer(forKey: statsKey + ".net")
+        blockedTrackerCount = d.integer(forKey: statsKey + ".trk")
+        hiddenCosmeticCount = d.integer(forKey: statsKey + ".cos")
+        cleanedTrackingURLCount = d.integer(forKey: statsKey + ".cln")
+        blockedPopupCount = d.integer(forKey: statsKey + ".pop")
+    }
+
+    private func persistStats() {
+        let d = UserDefaults.standard
+        d.set(blockedNetworkCount, forKey: statsKey + ".net")
+        d.set(blockedTrackerCount, forKey: statsKey + ".trk")
+        d.set(hiddenCosmeticCount, forKey: statsKey + ".cos")
+        d.set(cleanedTrackingURLCount, forKey: statsKey + ".cln")
+        d.set(blockedPopupCount, forKey: statsKey + ".pop")
+    }
+
+    func resetStats() {
+        blockedNetworkCount = 0
+        blockedTrackerCount = 0
+        hiddenCosmeticCount = 0
+        cleanedTrackingURLCount = 0
+        blockedPopupCount = 0
+        filteringLog.removeAll()
+        persistStats()
+    }
     @Published var filterLists: [CustomFilterList] = CustomFilterList.defaults
     @Published var customRules: [String] = []
     @Published var filteringLog: [FilteringLogEntry] = []
@@ -219,6 +258,7 @@ final class AdBlockEngine: ObservableObject {
         guard !host.isEmpty, host != currentHost.lowercased() else { return false }
         for blocked in Self.builtInBlockedDomains where host == blocked || host.hasSuffix(".\(blocked)") {
             blockedNetworkCount += 1
+            persistStats()
             blockedTrackerCount += 1
             appendLog(host: currentHost, target: host, action: .blocked, reason: "Built-in Ad/Tracker Rule")
             return true
@@ -239,5 +279,18 @@ final class AdBlockEngine: ObservableObject {
     func recordCosmeticHide(host: String, count: Int) {
         hiddenCosmeticCount += count
         appendLog(host: host, target: "\(count) element(s)", action: .cosmetic, reason: "Cosmetic Filter")
+    }
+
+    func recordNetworkBlock(host: String, target: String, reason: String = "Network Filter") {
+        blockedNetworkCount += 1
+        blockedTrackerCount += 1
+        persistStats()
+        appendLog(host: host, target: target, action: .blocked, reason: reason)
+    }
+
+    func recordPopupBlock(host: String, target: String, reason: String = "Pop-up / Redirect Guard") {
+        blockedPopupCount += 1
+        persistStats()
+        appendLog(host: host, target: target, action: .blocked, reason: reason)
     }
 }

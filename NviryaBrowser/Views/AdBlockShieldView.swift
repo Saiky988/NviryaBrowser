@@ -72,12 +72,33 @@ struct AdBlockShieldView: View {
 
     private var overviewSection: some View {
         List {
-            // Stats Header
+            // Live Stats Header (Updated in real time via Combine forwarding + persistent totals)
             Section {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                    statPill(title: "Network", value: "\(appState.adBlock.blockedNetworkCount)", icon: "network.slash")
-                    statPill(title: "Hidden", value: "\(appState.adBlock.hiddenCosmeticCount)", icon: "eye.slash")
-                    statPill(title: "Cleaned", value: "\(appState.adBlock.cleanedTrackingURLCount)", icon: "link")
+                VStack(spacing: 10) {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                        statPill(title: L10n.t("shield_stats_network", lang: appState.settings.language), value: "\(appState.adBlock.blockedNetworkCount)", icon: "network.slash")
+                        statPill(title: L10n.t("shield_stats_hidden", lang: appState.settings.language), value: "\(appState.adBlock.hiddenCosmeticCount)", icon: "eye.slash")
+                        statPill(title: L10n.t("shield_stats_cleaned", lang: appState.settings.language), value: "\(appState.adBlock.cleanedTrackingURLCount)", icon: "link")
+                        statPill(title: L10n.t("shield_stats_popups", lang: appState.settings.language), value: "\(appState.adBlock.blockedPopupCount)", icon: "rectangle.badge.xmark")
+                    }
+                    if appState.adBlock.totalBlockedCount > 0 || appState.adBlock.cleanedTrackingURLCount > 0 {
+                        HStack {
+                            Text("Total: \(appState.adBlock.totalBlockedCount)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button(role: .destructive) {
+                                appState.adBlock.resetStats()
+                                HapticsManager.shared.tap()
+                            } label: {
+                                Text(L10n.t("clear", lang: appState.settings.language))
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.red)
+                        }
+                        .padding(.horizontal, 4)
+                    }
                 }
                 .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
             }
@@ -115,6 +136,7 @@ struct AdBlockShieldView: View {
                 Toggle("Built-in Network AdBlock", isOn: $appState.settings.adBlockEnabled)
                 Toggle("Cosmetic Filtering (AdGuard Lite)", isOn: $appState.settings.cosmeticFilteringEnabled)
                 Toggle("Pop-up & Popunder Blocker", isOn: $appState.settings.popupBlockerEnabled)
+                Toggle(L10n.t("redirect_prompt_toggle", lang: appState.settings.language), isOn: $appState.settings.redirectPromptEnabled)
                 Toggle("Tracking Parameter Removal", isOn: $appState.settings.trackingParamRemovalEnabled)
                 Toggle("Third-party Cookie Blocking", isOn: $appState.settings.blockThirdPartyCookies)
                 Toggle("Safe Browsing Warnings", isOn: $appState.settings.safeBrowsingEnabled)

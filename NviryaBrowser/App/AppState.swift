@@ -1,5 +1,6 @@
 import SwiftUI
 import Foundation
+import Combine
 import UIKit
 
 @MainActor
@@ -9,6 +10,11 @@ final class AppState: ObservableObject {
     @Published var activeTabID: UUID?
     @Published var secondaryTabID: UUID? // Split View (#124)
     @Published var isSplitViewEnabled: Bool = false
+    @Published var floatingTabIDs: [UUID] = [] // Zalo-style Floating Bubbles (max 5)
+    @Published var expandedFloatingTabID: UUID? = nil
+    @Published var activeRedirectPrompt: RedirectPromptRequest? = nil
+    var tempAllowedRedirectHosts: Set<String> = []
+    private var cancellables = Set<AnyCancellable>()
     @Published var tabGroups: [TabGroup] = TabGroup.defaults
     @Published var selectedGroupID: UUID?
     @Published var isPrivateMode: Bool = false
@@ -53,6 +59,9 @@ final class AppState: ObservableObject {
         case qrGenerator(String)
         case imageViewer(URL)
         case quickTranslate(String)
+        case pageMenu
+        case privacyNotice
+        case termsOfUse
 
         var id: String {
             switch self {
@@ -72,6 +81,9 @@ final class AppState: ObservableObject {
             case .qrGenerator(let s): return "qr:\(s)"
             case .imageViewer(let u): return "img:\(u.absoluteString)"
             case .quickTranslate(let t): return "tr:\(t)"
+            case .pageMenu: return "pageMenu"
+            case .privacyNotice: return "privacyNotice"
+            case .termsOfUse: return "termsOfUse"
             }
         }
     }
@@ -174,6 +186,18 @@ final class AppState: ObservableObject {
         selectedGroupID = tabGroups.first?.id
         HapticsManager.shared.isEnabled = settings.hapticsEnabled
         loadHomeBackground()
+        adBlock.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        downloads.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        privacy.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
         Task {
             await adBlock.compileRules(
                 disabledDomains: disabledAdBlockDomains,
@@ -253,6 +277,10 @@ final class AppState: ObservableObject {
             if secondaryTabID == id {
                 secondaryTabID = nil
                 isSplitViewEnabled = false
+            }
+            floatingTabIDs.removeAll { $0 == id }
+            if expandedFloatingTabID == id {
+                expandedFloatingTabID = nil
             }
             if tabs.isEmpty {
                 let fresh = BrowserTab(groupID: tabGroups.first?.id, isPrivate: isPrivateMode)
@@ -335,7 +363,7 @@ final class AppState: ObservableObject {
     // MARK: - History, Bookmarks, Reading List, Notes, Clipboard
 
     func recordHistory(title: String, urlString: String, isPrivate: Bool) {
-        guard !isPrivate, !urlString.isEmpty, urlString.hasPrefix("http") else { return }
+        guard !isPrivate, !isPrivateMode, !urlString.isEmpty, urlString.hasPrefix("http") else { return }
         history.removeAll { $0.urlString == urlString }
         history.insert(HistoryItem(title: title.isEmpty ? urlString : title, urlString: urlString), at: 0)
         if history.count > 500 { history.removeLast(history.count - 500) }
@@ -585,5 +613,118 @@ final class AppState: ObservableObject {
         clipboardHistory = snap.clipboardHistory
         settings = snap.settings
         adBlock.customRules = snap.customRules
+    }
+
+    // MARK: - Zalo-Style Floating Bubbles (Max 5)
+
+    func popOutToFloatingBubble(tabID: UUID) {
+        guard tabs.contains(where: { $0.id == tabID }) else { return }
+        if floatingTabIDs.contains(tabID) {
+            withAnimation(NVSpring.bouncy) {
+                expandedFloatingTabID = tabID
+            }
+            return
+        }
+        guard floatingTabIDs.count < 5 else {
+            HapticsManager.shared.warning()
+            showToast(L10n.t("floating_limit", lang: settings.language))
+            return
+        }
+        withAnimation(NVSpring.bouncy) {
+            floatingTabIDs.append(tabID)
+            expandedFloatingTabID = nil
+            if activeTabID == tabID {
+                if let fallback = visibleTabs.first(where: { $0.id != tabID && !floatingTabIDs.contains($0.id) }) {
+                    activeTabID = fallback.id
+                } else {
+                    let fresh = BrowserTab(groupID: selectedGroupID ?? tabGroups.first?.id, isPrivate: isPrivateMode)
+                    tabs.append(fresh)
+                    activeTabID = fresh.id
+                }
+            }
+        }
+        HapticsManager.shared.pop()
+    }
+
+    func expandFloatingBubbleToFullTab(_ tabID: UUID) {
+        withAnimation(NVSpring.bouncy) {
+            floatingTabIDs.removeAll { $0 == tabID }
+            if expandedFloatingTabID == tabID { expandedFloatingTabID = nil }
+            if let tab = tabs.first(where: { $0.id == tabID }) {
+                isPrivateMode = tab.isPrivate
+                if !tab.isPrivate, let gid = tab.groupID {
+                    selectedGroupID = gid
+                }
+                activeTabID = tabID
+            }
+        }
+        HapticsManager.shared.tap()
+    }
+
+    func dismissFloatingBubble(_ tabID: UUID, closeUnderlyingTab: Bool = false) {
+        withAnimation(NVSpring.snappy) {
+            floatingTabIDs.removeAll { $0 == tabID }
+            if expandedFloatingTabID == tabID { expandedFloatingTabID = nil }
+        }
+        if closeUnderlyingTab {
+            closeTab(id: tabID)
+        }
+    }
+
+    // MARK: - Per-Site Page Zoom (50% - 300%)
+
+    func currentZoom(for tab: BrowserTab?) -> Double {
+        guard let tab else { return settings.isDesktopWindowMode ? settings.desktopPageZoom : 1.0 }
+        let host = tab.host.lowercased()
+        if !host.isEmpty, let saved = settings.siteZoomLevels[host] {
+            return min(3.0, max(0.5, saved))
+        }
+        if abs(tab.pageZoom - 1.0) > 0.01 {
+            return min(3.0, max(0.5, tab.pageZoom))
+        }
+        return settings.isDesktopWindowMode ? min(3.0, max(0.5, settings.desktopPageZoom)) : 1.0
+    }
+
+    func setZoom(_ value: Double, for tabID: UUID) {
+        let clamped = (min(3.0, max(0.5, value)) * 100).rounded() / 100.0
+        guard let idx = tabs.firstIndex(where: { $0.id == tabID }) else { return }
+        tabs[idx].pageZoom = clamped
+        let host = tabs[idx].host.lowercased()
+        if !host.isEmpty {
+            if abs(clamped - 1.0) < 0.01 && !settings.isDesktopWindowMode {
+                settings.siteZoomLevels.removeValue(forKey: host)
+            } else {
+                settings.siteZoomLevels[host] = clamped
+            }
+        }
+        saveState()
+    }
+
+    // MARK: - Interactive Redirect / Popup Notice (v12_0_0.js UX)
+
+    func presentRedirectPrompt(_ request: RedirectPromptRequest) {
+        withAnimation(NVSpring.bouncy) {
+            activeRedirectPrompt = request
+        }
+        HapticsManager.shared.warning()
+        let reqID = request.id
+        Task {
+            try? await Task.sleep(nanoseconds: 8_500_000_000)
+            if activeRedirectPrompt?.id == reqID {
+                withAnimation(NVSpring.smooth) {
+                    activeRedirectPrompt = nil
+                }
+            }
+        }
+    }
+
+    func allowRedirectHost(_ host: String) {
+        let clean = host.lowercased()
+        if !clean.isEmpty {
+            tempAllowedRedirectHosts.insert(clean)
+        }
+        withAnimation(NVSpring.snappy) {
+            activeRedirectPrompt = nil
+        }
     }
 }

@@ -117,8 +117,14 @@ final class WebViewManager: NSObject, ObservableObject {
     func removeWebView(for tabID: UUID) {
         observations[tabID]?.forEach { $0.invalidate() }
         observations.removeValue(forKey: tabID)
-        webViews[tabID]?.configuration.userContentController.removeScriptMessageHandler(forName: "nviryaBridge")
-        webViews.removeValue(forKey: tabID)
+        if let wv = webViews.removeValue(forKey: tabID) {
+            wv.stopLoading()
+            wv.navigationDelegate = nil
+            wv.uiDelegate = nil
+            wv.scrollView.delegate = nil
+            wv.configuration.userContentController.removeScriptMessageHandler(forName: "nviryaBridge")
+            wv.removeFromSuperview()
+        }
         thumbnails.removeValue(forKey: tabID)
     }
 
@@ -188,14 +194,27 @@ final class WebViewManager: NSObject, ObservableObject {
     func stopLoading() { activeWebView()?.stopLoading() }
 
     func applyDesktopViewportScale(enabled: Bool, zoom: Double) {
-        for (_, wv) in webViews {
-            wv.customUserAgent = enabled ? DevicePreset.macSafari.userAgent : nil
-            wv.pageZoom = enabled ? zoom : 1.0
+        let clamped = min(3.0, max(0.5, zoom))
+        for (tabID, wv) in webViews {
+            let tab = appState?.tabs.first(where: { $0.id == tabID })
             if enabled {
-                wv.evaluateJavaScript("var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';document.head&&document.head.appendChild(m);}m.content='width=1280, initial-scale=1.0';")
+                wv.customUserAgent = DevicePreset.macSafari.userAgent
+                wv.pageZoom = appState?.currentZoom(for: tab) ?? clamped
+            } else {
+                wv.customUserAgent = tab?.devicePreset.userAgent
+                wv.pageZoom = appState?.currentZoom(for: tab) ?? 1.0
             }
             wv.reload()
         }
+    }
+
+    func setPageZoom(_ zoom: Double, for tabID: UUID) {
+        let clamped = min(3.0, max(0.5, zoom))
+        appState?.setZoom(clamped, for: tabID)
+        if let wv = webViews[tabID] {
+            wv.pageZoom = clamped
+        }
+        HapticsManager.shared.select()
     }
 
     func applyDevicePreset(_ preset: DevicePreset, for tabID: UUID) {
@@ -536,6 +555,11 @@ extension WebViewManager: WKScriptMessageHandler {
                 let hidden = payload["cosmeticHidden"] as? Int ?? 1
                 self.appState?.adBlock.recordCosmeticHide(host: host, count: hidden)
 
+            case "adblockNetwork":
+                let target = payload["target"] as? String ?? "Ad/Tracker"
+                let reason = payload["reason"] as? String ?? "Network Filter"
+                self.appState?.adBlock.recordNetworkBlock(host: host, target: target, reason: reason)
+
             case "privacyEvent":
                 let detail = payload["detail"] as? String ?? "Privacy event"
                 self.appState?.adBlock.appendLog(host: host, target: detail, action: .blocked, reason: "Privacy Guard")
@@ -570,11 +594,19 @@ extension WebViewManager: WKNavigationDelegate {
             return (.cancel, preferences)
         }
 
-        // Ad/Tracker navigation block
-        if appState?.settings.adBlockEnabled == true,
+        // Ad/Tracker & Redirect Guard (Interactive Prompt from v12_0_0.js UX)
+        if let appState,
+           appState.settings.adBlockEnabled,
            let currentHost = webView.url?.host,
+           !appState.tempAllowedRedirectHosts.contains(currentHost.lowercased()),
            navigationAction.navigationType != .linkActivated,
-           appState?.adBlock.shouldBlockNavigationURL(url, currentHost: currentHost) == true {
+           appState.adBlock.shouldBlockNavigationURL(url, currentHost: currentHost) {
+            if appState.settings.redirectPromptEnabled,
+               let tabID = webViews.first(where: { $0.value === webView })?.key {
+                appState.presentRedirectPrompt(
+                    RedirectPromptRequest(sourceHost: currentHost, targetURL: url, kind: "redirect", tabID: tabID)
+                )
+            }
             return (.cancel, preferences)
         }
 
@@ -592,14 +624,24 @@ extension WebViewManager: WKNavigationDelegate {
         return .allow
     }
 
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        webView.reload()
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard let appState,
               let tabID = webViews.first(where: { $0.value === webView })?.key else { return }
         let urlStr = webView.url?.absoluteString ?? ""
         let title = webView.title ?? (webView.url?.host ?? "Page")
         appState.updateTab(id: tabID, title: title, urlString: urlStr)
-        let isPrivate = appState.tabs.first(where: { $0.id == tabID })?.isPrivate ?? false
+        let tabObj = appState.tabs.first(where: { $0.id == tabID })
+        let isPrivate = (tabObj?.isPrivate ?? false) || appState.isPrivateMode
         appState.recordHistory(title: title, urlString: urlStr, isPrivate: isPrivate)
+        let targetZoom = appState.currentZoom(for: tabObj)
+        if abs(webView.pageZoom - targetZoom) > 0.01 {
+            webView.pageZoom = targetZoom
+        }
 
         if appState.activeTabID == tabID {
             syncActiveState(for: tabID)
@@ -621,15 +663,34 @@ extension WebViewManager: WKNavigationDelegate {
 
 extension WebViewManager: WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        guard let url = navigationAction.request.url else { return nil }
-        if appState?.settings.popupBlockerEnabled == true && navigationAction.navigationType != .linkActivated {
+        guard let url = navigationAction.request.url, let appState else { return nil }
+        let currentHost = (webView.url?.host ?? "").lowercased()
+        let targetHost = (url.host ?? "").lowercased()
+        let sourceTabID = webViews.first(where: { $0.value === webView })?.key ?? appState.activeTabID
+        let isCrossOrigin = !currentHost.isEmpty && !targetHost.isEmpty && currentHost != targetHost && !targetHost.hasSuffix("." + currentHost)
+        let isHostAllowed = appState.tempAllowedRedirectHosts.contains(currentHost)
+
+        // Intercept popups or suspicious cross-origin redirects with Interactive Notice instead of silent kill or crash
+        if appState.settings.popupBlockerEnabled && !isHostAllowed && (navigationAction.navigationType != .linkActivated || (isCrossOrigin && appState.adBlock.shouldBlockNavigationURL(url, currentHost: currentHost))) {
             blockedPopupCount += 1
-            appState?.adBlock.appendLog(host: webView.url?.host ?? "", target: url.host ?? url.absoluteString, action: .blocked, reason: "Pop-up Blocker")
+            appState.adBlock.recordPopupBlock(host: currentHost, target: targetHost.isEmpty ? url.absoluteString : targetHost)
+            if appState.settings.redirectPromptEnabled, let tabID = sourceTabID {
+                appState.presentRedirectPrompt(
+                    RedirectPromptRequest(sourceHost: currentHost, targetURL: url, kind: "popup", tabID: tabID)
+                )
+            }
             return nil
         }
-        // Open target="_blank" in a new tab cleanly
-        if let newTab = appState?.createNewTab(urlString: url.absoluteString, inBackground: false) {
-            return self.webView(for: newTab)
+
+        // CRITICAL iOS WebKit Crash Fix:
+        // Never return a WKWebView created with a different WKWebViewConfiguration than `configuration`!
+        // Instead, return nil and safely open the target URL in a new tab asynchronously on MainActor.
+        let cleaned = appState.applyTrackingCleanupIfNeeded(url)
+        DispatchQueue.main.async { [weak self, weak appState] in
+            guard let self, let appState else { return }
+            let isPriv = appState.tabs.first(where: { $0.id == sourceTabID })?.isPrivate ?? appState.isPrivateMode
+            let newTab = appState.createNewTab(urlString: cleaned.absoluteString, isPrivate: isPriv, inBackground: false)
+            self.load(url: cleaned, in: newTab.id)
         }
         return nil
     }

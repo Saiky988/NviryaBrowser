@@ -22,6 +22,13 @@ struct NviryaBrowserApp: App {
                     .environmentObject(appState)
                     .environmentObject(webManager)
 
+                if !showSplash && !appState.settings.hasAcceptedOnboarding {
+                    OnboardingView()
+                        .environmentObject(appState)
+                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                        .zIndex(900)
+                }
+
                 if showSplash {
                     NVSplashOverlayView()
                         .transition(.opacity.combined(with: .scale(scale: 1.05)))
