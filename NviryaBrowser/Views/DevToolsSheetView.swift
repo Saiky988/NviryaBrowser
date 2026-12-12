@@ -205,7 +205,7 @@ struct DevToolsSheetView: View {
                 HStack(alignment: .top, spacing: 8) {
                     Text(entry.level.uppercased())
                         .font(.caption2.bold().monospaced())
-                        .foregroundStyle(entry.level == "error" ? .red : (entry.level == "warn" ? .orange : .secondary))
+                        .foregroundStyle(entry.level == "error" ? Color.red : (entry.level == "warn" ? Color.orange : Color.secondary))
                         .frame(width: 44, alignment: .leading)
                     Text(entry.message)
                         .font(.caption.monospaced())

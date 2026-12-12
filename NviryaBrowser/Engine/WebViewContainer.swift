@@ -357,7 +357,11 @@ final class WebViewManager: NSObject, ObservableObject {
     func exportWebArchive() async -> URL? {
         guard let wv = activeWebView(), let appState else { return nil }
         do {
-            let data = try await wv.createWebArchiveData()
+            let data: Data = try await withCheckedThrowingContinuation { continuation in
+                wv.createWebArchiveData { result in
+                    continuation.resume(with: result)
+                }
+            }
             let host = wv.url?.host ?? "page"
             return appState.downloads.saveExportedData(data, filename: "\(host).webarchive", mime: "application/x-webarchive")
         } catch {
@@ -462,13 +466,13 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
 // MARK: - WKScriptMessageHandler
 
 extension WebViewManager: WKScriptMessageHandler {
-    nonisolated func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any],
               let type = body["type"] as? String else { return }
         let payload = body["payload"] as? [String: Any] ?? [:]
         let pageURL = body["url"] as? String ?? ""
 
-        Task { @MainActor in
+        do {
             let host = URL(string: pageURL)?.host ?? ""
             switch type {
             case "console":

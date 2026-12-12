@@ -390,7 +390,7 @@ struct MainBrowserView: View {
                 } label: {
                     Image(systemName: appState.settings.adBlockEnabled ? "shield.lefthalf.filled" : "shield.slash")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(appState.settings.adBlockEnabled ? appState.settings.accent.color : .secondary)
+                        .foregroundStyle(appState.settings.adBlockEnabled ? appState.settings.accent.color : Color.secondary)
                 }
                 .buttonStyle(NVSpringButtonStyle())
 
@@ -403,7 +403,7 @@ struct MainBrowserView: View {
                         if let active = appState.activeTab, !active.isStartPage {
                             Image(systemName: webManager.currentTLS.isSecure ? "lock.fill" : "exclamationmark.triangle.fill")
                                 .font(.caption2)
-                                .foregroundStyle(webManager.currentTLS.isSecure ? .secondary : .orange)
+                                .foregroundStyle(webManager.currentTLS.isSecure ? Color.secondary : Color.orange)
                         } else if appState.isPrivateMode {
                             Image(systemName: "hand.raised.fill")
                                 .font(.caption2)

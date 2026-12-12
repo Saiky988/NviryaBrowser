@@ -248,8 +248,20 @@ struct AdBlockShieldView: View {
             }
 
             Section("Subscribed Lists") {
-                ForEach($appState.adBlock.filterLists) { $list in
-                    Toggle(isOn: $list.isEnabled) {
+                ForEach(appState.adBlock.filterLists.indices, id: \.self) { idx in
+                    let list = appState.adBlock.filterLists[idx]
+                    Toggle(isOn: Binding(
+                        get: { appState.adBlock.filterLists[idx].isEnabled },
+                        set: { newVal in
+                            appState.adBlock.filterLists[idx].isEnabled = newVal
+                            Task {
+                                await appState.adBlock.compileRules(
+                                    disabledDomains: appState.disabledAdBlockDomains,
+                                    blockThirdPartyCookies: appState.settings.blockThirdPartyCookies
+                                )
+                            }
+                        }
+                    )) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(list.name).font(.subheadline.weight(.medium))
                             Text(list.lastUpdated != nil ? "Updated \(list.lastUpdated!.formatted(date: .abbreviated, time: .shortened)) · \(list.ruleCount) rules" : "Tap Update to download")
