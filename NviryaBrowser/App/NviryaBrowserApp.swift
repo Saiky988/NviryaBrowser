@@ -3,10 +3,7 @@ import UIKit
 
 final class NviryaAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        if OrientationManager.isDesktopLandscapeLocked {
-            return .landscape
-        }
-        return .allButUpsideDown
+        OrientationManager.currentMask
     }
 }
 
@@ -16,38 +13,52 @@ struct NviryaBrowserApp: App {
     @StateObject private var appState = AppState()
     @StateObject private var webManager = WebViewManager()
     @Environment(\.scenePhase) private var scenePhase
+    @State private var showSplash: Bool = true
 
     var body: some Scene {
         WindowGroup {
-            MainBrowserView()
-                .environmentObject(appState)
-                .environmentObject(webManager)
-                .preferredColorScheme(appState.settings.theme.colorScheme)
-                .tint(appState.settings.accent.color)
-                .onAppear {
-                    webManager.appState = appState
-                    webManager.syncActiveState(for: appState.activeTabID)
-                    if appState.settings.isDesktopWindowMode {
-                        OrientationManager.applyDesktopMode(true)
+            ZStack {
+                MainBrowserView()
+                    .environmentObject(appState)
+                    .environmentObject(webManager)
+
+                if showSplash {
+                    NVSplashOverlayView()
+                        .transition(.opacity.combined(with: .scale(scale: 1.05)))
+                        .zIndex(999)
+                }
+            }
+            .preferredColorScheme(appState.settings.theme.colorScheme)
+            .tint(appState.settings.accent.color)
+            .onAppear {
+                webManager.appState = appState
+                webManager.syncActiveState(for: appState.activeTabID)
+                if appState.settings.isDesktopWindowMode {
+                    OrientationManager.applyDesktopMode(true)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
+                    withAnimation(.easeOut(duration: 0.30)) {
+                        showSplash = false
                     }
                 }
-                .onOpenURL { url in
-                    handleIncomingURL(url)
-                }
-                .onChange(of: scenePhase) { _, newPhase in
-                    if newPhase == .background {
-                        appState.saveState()
-                        if appState.settings.lockPrivateTabsWithFaceID {
-                            appState.privacy.lockPrivateBrowsing()
-                        }
-                        if appState.settings.autoClearOnExit {
-                            Task {
-                                await appState.privacy.clearAllWebsiteData()
-                                appState.history.removeAll()
-                            }
+            }
+            .onOpenURL { url in
+                handleIncomingURL(url)
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .background {
+                    appState.saveState()
+                    if appState.settings.lockPrivateTabsWithFaceID {
+                        appState.privacy.lockPrivateBrowsing()
+                    }
+                    if appState.settings.autoClearOnExit {
+                        Task {
+                            await appState.privacy.clearAllWebsiteData()
+                            appState.history.removeAll()
                         }
                     }
                 }
+            }
         }
         .commands {
             CommandGroup(after: .newItem) {

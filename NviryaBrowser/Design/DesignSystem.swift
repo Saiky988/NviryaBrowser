@@ -59,7 +59,7 @@ struct NVGlassSurfaceModifier: ViewModifier {
                     .strokeBorder(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(0.42),
+                                Color.white.opacity(0.45),
                                 Color.primary.opacity(0.06)
                             ],
                             startPoint: .topLeading,
@@ -96,7 +96,7 @@ struct NVGlassCapsuleModifier: ViewModifier {
                 Capsule()
                     .strokeBorder(
                         LinearGradient(
-                            colors: [Color.white.opacity(0.45), Color.primary.opacity(0.08)],
+                            colors: [Color.white.opacity(0.48), Color.primary.opacity(0.08)],
                             startPoint: .top,
                             endPoint: .bottom
                         ),
@@ -133,6 +133,43 @@ struct NVSpringButtonStyle: ButtonStyle {
                     HapticsManager.shared.tap()
                 }
             }
+    }
+}
+
+// MARK: - Chrome-Style Adaptive Splash Overlay (Light #FFFFFF / Dark #111317)
+
+struct NVSplashOverlayView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var logoScale: CGFloat = 0.94
+    @State private var wordmarkOpacity: Double = 0.0
+
+    var body: some View {
+        ZStack {
+            Color("LaunchBackground")
+                .ignoresSafeArea()
+
+            Image("LaunchLogo")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 108, height: 108)
+                .scaleEffect(logoScale)
+
+            VStack {
+                Spacer()
+                Text("Nvirya")
+                    .font(.system(size: 23, weight: .semibold, design: .rounded))
+                    .tracking(0.4)
+                    .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.55) : Color.black.opacity(0.36))
+                    .opacity(wordmarkOpacity)
+                    .padding(.bottom, 34)
+            }
+        }
+        .onAppear {
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
+                logoScale = 1.0
+                wordmarkOpacity = 1.0
+            }
+        }
     }
 }
 
@@ -189,15 +226,35 @@ struct SelectAllAddressField: UIViewRepresentable {
     }
 }
 
-// MARK: - Orientation Manager (Browser Desktop Mode — Force Landscape)
+// MARK: - Orientation Manager (Thread-Safe, Zero MainActor Launch Crash!)
 
-@MainActor
-final class OrientationManager {
-    static var isDesktopLandscapeLocked: Bool = false
+enum OrientationManager {
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var _isDesktopLandscapeLocked: Bool = false
 
+    static var isDesktopLandscapeLocked: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _isDesktopLandscapeLocked
+        }
+        set {
+            lock.lock()
+            _isDesktopLandscapeLocked = newValue
+            lock.unlock()
+        }
+    }
+
+    static var currentMask: UIInterfaceOrientationMask {
+        isDesktopLandscapeLocked ? .landscape : .allButUpsideDown
+    }
+
+    @MainActor
     static func applyDesktopMode(_ enabled: Bool) {
         isDesktopLandscapeLocked = enabled
-        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
+        guard let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first else { return }
         let mask: UIInterfaceOrientationMask = enabled ? .landscape : .allButUpsideDown
         let prefs = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: mask)
         scene.requestGeometryUpdate(prefs) { _ in }
