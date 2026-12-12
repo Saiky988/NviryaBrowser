@@ -1,7 +1,18 @@
 import SwiftUI
+import UIKit
+
+final class NviryaAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        if OrientationManager.isDesktopLandscapeLocked {
+            return .landscape
+        }
+        return .allButUpsideDown
+    }
+}
 
 @main
 struct NviryaBrowserApp: App {
+    @UIApplicationDelegateAdaptor(NviryaAppDelegate.self) var appDelegate
     @StateObject private var appState = AppState()
     @StateObject private var webManager = WebViewManager()
     @Environment(\.scenePhase) private var scenePhase
@@ -16,6 +27,9 @@ struct NviryaBrowserApp: App {
                 .onAppear {
                     webManager.appState = appState
                     webManager.syncActiveState(for: appState.activeTabID)
+                    if appState.settings.isDesktopWindowMode {
+                        OrientationManager.applyDesktopMode(true)
+                    }
                 }
                 .onOpenURL { url in
                     handleIncomingURL(url)

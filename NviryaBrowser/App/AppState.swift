@@ -32,6 +32,7 @@ final class AppState: ObservableObject {
     // UI Presentation State
     @Published var showTabSwitcher: Bool = false
     @Published var showAddressOverlay: Bool = false
+    @Published var addressBarTargetTabID: UUID? = nil
     @Published var showAdBlockSheet: Bool = false
     @Published var showDevToolsSheet: Bool = false
     @Published var showReaderSheet: Bool = false
@@ -78,6 +79,13 @@ final class AppState: ObservableObject {
     }
 
     // MARK: - Computed Helpers
+
+    func toggleDesktopWindowMode() {
+        settings.isDesktopWindowMode.toggle()
+        OrientationManager.applyDesktopMode(settings.isDesktopWindowMode)
+        HapticsManager.shared.select()
+        saveState()
+    }
 
     var activeTab: BrowserTab? {
         tabs.first(where: { $0.id == activeTabID })

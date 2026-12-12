@@ -1,7 +1,7 @@
 // Nvirya Browser — Native WKWebView JavaScript Bridge
 // Handles DevTools (Console, Network, DOM, CSS, Storage, Performance),
-// Element Picker, Reader Mode, Dark Mode, Blob Downloads, Media Detection,
-// Anti-Fingerprinting, Clipboard Guard, Header Overrides, and Quick Translate.
+// Scroll-Tracking Element Picker, Reader Mode, Dark Mode, Blob Downloads,
+// Media Detection, Anti-Fingerprinting, Clipboard Guard, Header Overrides.
 (function() {
   'use strict';
   if (window.__nviryaBridgeReady) return;
@@ -20,7 +20,6 @@
     } catch (_) {}
   }
 
-  // Runtime state configurable from Swift
   var state = {
     adblockEnabled: true,
     darkMode: false,
@@ -28,12 +27,15 @@
     clipboardGuard: true,
     headerOverrides: {},
     pickerActive: false,
-    pickerTarget: null,
+    pickerBaseTarget: null,
+    pickerCurrentNode: null,
     pickerDepth: 0,
-    pickerOverlay: null
+    pickerOverlay: null,
+    pickerLabel: null,
+    pickerRafId: 0
   };
 
-  // --- 1. Console Capture (DevTools #42) ---
+  // --- 1. Console Capture ---
   var origConsole = {
     log: console.log.bind(console),
     warn: console.warn.bind(console),
@@ -45,11 +47,7 @@
     for (var i = 0; i < args.length; i++) {
       var a = args[i];
       try {
-        if (typeof a === 'object' && a !== null) {
-          out.push(JSON.stringify(a).slice(0, 600));
-        } else {
-          out.push(String(a).slice(0, 600));
-        }
+        out.push((typeof a === 'object' && a !== null) ? JSON.stringify(a).slice(0, 600) : String(a).slice(0, 600));
       } catch (_) {
         out.push('[Unserializable]');
       }
@@ -66,7 +64,7 @@
     post('console', { level: 'error', message: (e.message || 'Script error') + ' @ ' + (e.filename || '') + ':' + (e.lineno || 0) });
   });
 
-  // --- 2. JS-Observed Network Monitor (#46) + Request Header Overrides (#128) ---
+  // --- 2. JS-Observed Network Monitor + Header Overrides ---
   var origFetch = window.fetch;
   if (typeof origFetch === 'function') {
     window.fetch = function(input, init) {
@@ -133,7 +131,7 @@
     return origXHRSend.apply(this, arguments);
   };
 
-  // --- 3. Clipboard Access Control (#73) ---
+  // --- 3. Clipboard Access Control ---
   if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
     var origReadText = navigator.clipboard.readText.bind(navigator.clipboard);
     navigator.clipboard.readText = function() {
@@ -145,7 +143,7 @@
     };
   }
 
-  // --- 4. Notification Blocking (#66) ---
+  // --- 4. Notification Blocking ---
   try {
     if ('Notification' in window) {
       Object.defineProperty(Notification, 'permission', { get: function() { return 'denied'; } });
@@ -156,8 +154,9 @@
     }
   } catch (_) {}
 
-  // --- 5. Blob URL Download Bridge (#85) ---
+  // --- 5. Blob URL Download Bridge ---
   document.addEventListener('click', function(ev) {
+    if (state.pickerActive) return;
     var a = ev.target && ev.target.closest ? ev.target.closest('a[href^="blob:"]') : null;
     if (!a) return;
     ev.preventDefault();
@@ -177,17 +176,19 @@
     });
   }, true);
 
-  // --- 6. Element Picker (#26, #27) ---
+  // --- 6. Scroll-Tracking Element Picker ---
   function buildSelector(el) {
     if (!el || el.nodeType !== 1) return '';
     if (el.id) return '#' + CSS.escape(el.id);
     var parts = [];
     var curr = el;
     var steps = 0;
-    while (curr && curr.nodeType === 1 && steps < 4) {
+    while (curr && curr.nodeType === 1 && curr !== document.body && steps < 4) {
       var seg = curr.tagName.toLowerCase();
       if (curr.classList && curr.classList.length > 0) {
-        var cls = Array.prototype.slice.call(curr.classList, 0, 2).map(function(c) { return '.' + CSS.escape(c); }).join('');
+        var cls = Array.prototype.slice.call(curr.classList, 0, 2)
+          .filter(function(c) { return c.indexOf('__nvirya') !== 0; })
+          .map(function(c) { return '.' + CSS.escape(c); }).join('');
         seg += cls;
       }
       parts.unshift(seg);
@@ -198,41 +199,72 @@
   }
 
   function ensurePickerOverlay() {
-    if (state.pickerOverlay) return state.pickerOverlay;
+    if (state.pickerOverlay && state.pickerOverlay.isConnected) return state.pickerOverlay;
     var box = document.createElement('div');
     box.id = '__nvirya_picker_overlay';
-    box.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #0A84FF;background:rgba(10,132,255,0.18);border-radius:6px;transition:all 120ms ease;display:none;';
+    box.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #0A84FF;background:rgba(10,132,255,0.16);border-radius:8px;box-shadow:0 0 0 1px rgba(255,255,255,0.45) inset;display:none;will-change:transform,width,height;';
+    var badge = document.createElement('div');
+    badge.style.cssText = 'position:absolute;left:0;top:-22px;background:#0A84FF;color:#fff;font:600 10px/16px -apple-system,SF Mono,monospace;padding:2px 6px;border-radius:5px;white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis;';
+    box.appendChild(badge);
     (document.body || document.documentElement).appendChild(box);
     state.pickerOverlay = box;
+    state.pickerLabel = badge;
     return box;
   }
 
-  function highlightElement(el) {
+  function syncPickerBoxPosition() {
+    if (!state.pickerActive || !state.pickerCurrentNode) return;
+    var el = state.pickerCurrentNode;
     var box = ensurePickerOverlay();
-    if (!el || !el.getBoundingClientRect) { box.style.display = 'none'; return; }
+    if (!el.isConnected || !el.getBoundingClientRect) {
+      box.style.display = 'none';
+      return;
+    }
     var r = el.getBoundingClientRect();
+    if (r.width <= 0 && r.height <= 0) {
+      box.style.display = 'none';
+      return;
+    }
     box.style.display = 'block';
-    box.style.left = r.left + 'px';
-    box.style.top = r.top + 'px';
-    box.style.width = Math.max(4, r.width) + 'px';
-    box.style.height = Math.max(4, r.height) + 'px';
+    box.style.left = Math.round(r.left) + 'px';
+    box.style.top = Math.round(r.top) + 'px';
+    box.style.width = Math.max(4, Math.round(r.width)) + 'px';
+    box.style.height = Math.max(4, Math.round(r.height)) + 'px';
+    if (state.pickerLabel) {
+      var tag = el.tagName ? el.tagName.toLowerCase() : 'el';
+      var dim = Math.round(r.width) + '×' + Math.round(r.height);
+      state.pickerLabel.textContent = tag + ' · ' + dim;
+      state.pickerLabel.style.top = (r.top < 26) ? '4px' : '-22px';
+    }
+  }
+
+  function schedulePickerSync() {
+    if (!state.pickerActive || state.pickerRafId) return;
+    state.pickerRafId = requestAnimationFrame(function() {
+      state.pickerRafId = 0;
+      syncPickerBoxPosition();
+    });
   }
 
   function onPickerTap(ev) {
     if (!state.pickerActive) return;
     ev.preventDefault();
     ev.stopPropagation();
-    state.pickerTarget = ev.target;
+    ev.stopImmediatePropagation();
+    var target = ev.target;
+    if (!target || target === state.pickerOverlay || target === state.pickerLabel) return;
+    state.pickerBaseTarget = target;
+    state.pickerCurrentNode = target;
     state.pickerDepth = 0;
-    highlightElement(ev.target);
+    syncPickerBoxPosition();
     post('pickerSelected', {
-      selector: buildSelector(ev.target),
-      tag: ev.target.tagName || '',
+      selector: buildSelector(target),
+      tag: target.tagName || '',
       depth: 0
     });
   }
 
-  // --- 7. Dark Mode Smart CSS (#93) ---
+  // --- 7. Dark Mode Smart CSS ---
   function setDarkMode(enabled) {
     state.darkMode = !!enabled;
     var id = '__nvirya_dark_mode_style';
@@ -252,7 +284,7 @@
     }
   }
 
-  // --- 8. Reader Mode Extractor (#86) ---
+  // --- 8. Reader Mode Extractor ---
   function extractReaderArticle() {
     var title = (document.querySelector('h1') && document.querySelector('h1').innerText) || document.title || '';
     var candidates = document.querySelectorAll('article, main, [role="main"], .post-content, .article-body, .entry-content');
@@ -282,7 +314,7 @@
     };
   }
 
-  // --- 9. Public API called from Swift via evaluateJavaScript ---
+  // --- 9. Public API called from Swift ---
   window.__nvirya = {
     configure: function(cfg) {
       if (!cfg) return;
@@ -317,23 +349,32 @@
     },
     startPicker: function() {
       state.pickerActive = true;
+      state.pickerBaseTarget = null;
+      state.pickerCurrentNode = null;
+      state.pickerDepth = 0;
       document.addEventListener('click', onPickerTap, true);
+      window.addEventListener('scroll', schedulePickerSync, true);
+      window.addEventListener('resize', schedulePickerSync, true);
     },
     stopPicker: function() {
       state.pickerActive = false;
+      state.pickerBaseTarget = null;
+      state.pickerCurrentNode = null;
       document.removeEventListener('click', onPickerTap, true);
+      window.removeEventListener('scroll', schedulePickerSync, true);
+      window.removeEventListener('resize', schedulePickerSync, true);
       if (state.pickerOverlay) state.pickerOverlay.style.display = 'none';
     },
     stepPickerDepth: function(delta) {
-      if (!state.pickerTarget) return null;
-      var target = state.pickerTarget;
+      if (!state.pickerBaseTarget) return null;
       var nextDepth = Math.max(0, Math.min(8, state.pickerDepth + delta));
-      var node = target;
+      var node = state.pickerBaseTarget;
       for (var i = 0; i < nextDepth && node.parentElement && node.parentElement !== document.body; i++) {
         node = node.parentElement;
       }
       state.pickerDepth = nextDepth;
-      highlightElement(node);
+      state.pickerCurrentNode = node;
+      syncPickerBoxPosition();
       return { selector: buildSelector(node), tag: node.tagName || '', depth: nextDepth };
     },
     extractReader: extractReaderArticle,

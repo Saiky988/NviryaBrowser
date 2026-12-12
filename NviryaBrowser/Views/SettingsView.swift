@@ -55,6 +55,14 @@ struct SettingsView: View {
                             Text(pos.rawValue).tag(pos)
                         }
                     }
+                    Toggle("Browser Desktop Mode (Landscape)", isOn: Binding(
+                        get: { appState.settings.isDesktopWindowMode },
+                        set: { newVal in
+                            appState.settings.isDesktopWindowMode = newVal
+                            OrientationManager.applyDesktopMode(newVal)
+                            appState.saveState()
+                        }
+                    ))
                     Toggle("Auto-hide Toolbar on Scroll", isOn: $appState.settings.toolbarAutoHide)
                     Toggle("Floating Action Button", isOn: $appState.settings.showFloatingActionButton)
                     Toggle("DevTools Floating Button", isOn: $appState.settings.showDevToolsFloatingButton)

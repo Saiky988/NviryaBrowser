@@ -28,6 +28,9 @@ struct CommandPaletteView: View {
             BrowserCommand(title: "Reopen Closed Tab", subtitle: "Restore most recently closed tab", icon: "clock.arrow.circlepath") {
                 appState.reopenLastClosedTab()
             },
+            BrowserCommand(title: "Browser Desktop Mode (Landscape)", subtitle: "Force landscape window for wide Split View", icon: "ipad.landscape") {
+                appState.toggleDesktopWindowMode()
+            },
             BrowserCommand(title: "Toggle Split View", subtitle: "Side-by-side dual tabs", icon: "rectangle.split.2x1") {
                 if appState.isSplitViewEnabled {
                     appState.isSplitViewEnabled = false

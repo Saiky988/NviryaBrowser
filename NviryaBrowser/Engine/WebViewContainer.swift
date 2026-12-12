@@ -163,6 +163,15 @@ final class WebViewManager: NSObject, ObservableObject {
     }
 
     func goBack() { activeWebView()?.goBack(); HapticsManager.shared.tap() }
+    func goBack(tabID: UUID) { webViews[tabID]?.goBack(); HapticsManager.shared.tap() }
+    func goForward(tabID: UUID) { webViews[tabID]?.goForward(); HapticsManager.shared.tap() }
+    func reload(tabID: UUID, bypassCache: Bool = false) {
+        guard let wv = webViews[tabID] else { return }
+        if bypassCache { wv.reloadFromOrigin() } else { wv.reload() }
+        HapticsManager.shared.tap()
+    }
+    func canGoBack(tabID: UUID) -> Bool { webViews[tabID]?.canGoBack ?? false }
+    func canGoForward(tabID: UUID) -> Bool { webViews[tabID]?.canGoForward ?? false }
     func goForward() { activeWebView()?.goForward(); HapticsManager.shared.tap() }
     func reload(bypassCache: Bool = false) {
         guard let wv = activeWebView() else { return }

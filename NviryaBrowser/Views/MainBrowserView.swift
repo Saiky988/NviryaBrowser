@@ -9,37 +9,39 @@ struct MainBrowserView: View {
     @State private var showShareSheet: Bool = false
     @State private var fabExpanded: Bool = false
 
+    private var shouldHideFloatingButtons: Bool {
+        webManager.isElementPickerActive || (appState.activeTab?.isStartPage == true)
+    }
+
     var body: some View {
         ZStack {
             // Main Browser Canvas
             VStack(spacing: 0) {
-                if appState.settings.toolbarPosition == .top {
-                    browserChromeBar
+                if appState.settings.toolbarPosition == .top && !appState.isSplitViewEnabled {
+                    unifiedCompactBar
+                        .padding(.top, 4)
+                        .padding(.bottom, 6)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                // Active Web Content or Split View (#124)
+                // Active Web Content or Dual-Pane Split View
                 ZStack {
                     if appState.isSplitViewEnabled,
                        let primary = appState.activeTab,
                        let secID = appState.secondaryTabID,
                        let secondary = appState.tabs.first(where: { $0.id == secID }) {
-                        HStack(spacing: 1) {
-                            tabContentView(for: primary)
-                            Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1)
-                            tabContentView(for: secondary)
-                        }
+                        splitViewWorkspace(primary: primary, secondary: secondary)
                     } else if let active = appState.activeTab {
                         tabContentView(for: active)
                     }
 
-                    // Thin spring progress bar
-                    if webManager.isLoading && webManager.estimatedProgress < 1.0 {
+                    // Thin spring progress indicator
+                    if webManager.isLoading && webManager.estimatedProgress < 1.0 && !appState.isSplitViewEnabled {
                         VStack {
                             GeometryReader { geo in
-                                RoundedRectangle(cornerRadius: 2)
+                                Capsule()
                                     .fill(appState.settings.accent.color)
-                                    .frame(width: geo.size.width * max(0.05, webManager.estimatedProgress), height: 2.5)
+                                    .frame(width: geo.size.width * max(0.06, webManager.estimatedProgress), height: 2.5)
                                     .animation(NVSpring.smooth, value: webManager.estimatedProgress)
                             }
                             .frame(height: 2.5)
@@ -49,54 +51,41 @@ struct MainBrowserView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if appState.settings.toolbarPosition == .bottom && !webManager.isToolbarHiddenByScroll {
-                    browserChromeBar
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
             }
-            .animation(NVSpring.smooth, value: webManager.isToolbarHiddenByScroll)
-            .animation(NVSpring.smooth, value: appState.settings.toolbarPosition)
 
-            // Compact Pill to restore hidden toolbar
-            if webManager.isToolbarHiddenByScroll && appState.settings.toolbarPosition == .bottom {
+            // Floating Bottom Compact Bar (when Bottom position & not Split View & not Picker)
+            if appState.settings.toolbarPosition == .bottom && !appState.isSplitViewEnabled && !webManager.isElementPickerActive {
                 VStack {
                     Spacer()
-                    Button {
-                        withAnimation(NVSpring.bouncy) {
-                            webManager.isToolbarHiddenByScroll = false
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: webManager.currentTLS.isSecure ? "lock.fill" : "globe")
-                                .font(.caption2)
-                            Text(appState.activeTab?.host.isEmpty == false ? (appState.activeTab?.host ?? "") : "Nvirya")
-                                .font(.caption.weight(.medium))
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .nvGlassCapsule()
+                    if webManager.isToolbarHiddenByScroll {
+                        compactRestorerPill
+                            .padding(.bottom, 6)
+                            .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    } else {
+                        unifiedCompactBar
+                            .padding(.bottom, 6)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    .buttonStyle(NVSpringButtonStyle())
-                    .padding(.bottom, 8)
                 }
-                .transition(.scale(scale: 0.85).combined(with: .opacity))
+                .animation(NVSpring.smooth, value: webManager.isToolbarHiddenByScroll)
             }
 
-            // Element Picker Control Bar (#26)
+            // Element Picker Floating Bar (hides FABs, zero text wrapping)
             if webManager.isElementPickerActive {
                 VStack {
                     Spacer()
                     elementPickerBar
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 12)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 10)
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(30)
             }
 
-            // Optional Floating Action Button (#110) & DevTools Floating Button (#56)
-            floatingButtonsOverlay
+            // Optional Floating Action Buttons (never overlap Picker or Start Page)
+            if !shouldHideFloatingButtons {
+                floatingButtonsOverlay
+            }
 
             // Spring Toast Banner
             if let toast = appState.toastMessage {
@@ -104,9 +93,9 @@ struct MainBrowserView: View {
                     Text(toast)
                         .font(.subheadline.weight(.medium))
                         .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
+                        .padding(.vertical, 9)
                         .nvGlassCapsule(interactive: false)
-                        .padding(.top, 12)
+                        .padding(.top, 10)
                     Spacer()
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
@@ -183,7 +172,6 @@ struct MainBrowserView: View {
         .sheet(isPresented: $showShareSheet) {
             ActivityShareSheet(items: shareItems)
         }
-        // Safe Browsing Warning (#71)
         .alert(
             "Safe Browsing Warning",
             isPresented: Binding(
@@ -192,9 +180,7 @@ struct MainBrowserView: View {
             ),
             presenting: webManager.safeBrowsingWarning
         ) { warning in
-            Button("Go Back", role: .cancel) {
-                webManager.safeBrowsingWarning = nil
-            }
+            Button("Go Back", role: .cancel) { webManager.safeBrowsingWarning = nil }
             Button("Proceed Anyway", role: .destructive) {
                 appState.settings.safeBrowsingEnabled = false
                 webManager.load(url: warning.url, in: warning.tabID)
@@ -204,7 +190,6 @@ struct MainBrowserView: View {
         } message: { warning in
             Text("\(warning.url.host ?? warning.url.absoluteString)\n\(warning.reason)")
         }
-        // Risky Download Warning (#72)
         .alert(
             "Potentially Unsafe Download",
             isPresented: Binding(
@@ -213,9 +198,7 @@ struct MainBrowserView: View {
             ),
             presenting: appState.downloads.pendingRiskyDownload
         ) { item in
-            Button("Cancel", role: .cancel) {
-                appState.downloads.pendingRiskyDownload = nil
-            }
+            Button("Cancel", role: .cancel) { appState.downloads.pendingRiskyDownload = nil }
             Button("Download Anyway", role: .destructive) {
                 appState.downloads.checkAndStartDownload(
                     url: item.url,
@@ -229,7 +212,278 @@ struct MainBrowserView: View {
         }
     }
 
-    // MARK: - Tab Content or Start Page
+    // MARK: - Unified Compact Floating Liquid Glass Bar (Single Row — Safari iOS 18/26)
+
+    private var unifiedCompactBar: some View {
+        HStack(spacing: 8) {
+            // Back / Forward compact pill (shown when navigable)
+            if webManager.canGoBack || webManager.canGoForward {
+                HStack(spacing: 2) {
+                    Button { webManager.goBack() } label: {
+                        Image(systemName: "chevron.backward")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 32, height: 38)
+                            .foregroundStyle(webManager.canGoBack ? Color.primary : Color.secondary.opacity(0.35))
+                    }
+                    .buttonStyle(NVSpringButtonStyle())
+                    .disabled(!webManager.canGoBack)
+
+                    if webManager.canGoForward {
+                        Button { webManager.goForward() } label: {
+                            Image(systemName: "chevron.forward")
+                                .font(.system(size: 15, weight: .semibold))
+                                .frame(width: 32, height: 38)
+                                .foregroundStyle(Color.primary)
+                        }
+                        .buttonStyle(NVSpringButtonStyle())
+                    }
+                }
+                .padding(.horizontal, 4)
+                .nvGlassCapsule()
+                .transition(.scale(scale: 0.8).combined(with: .opacity))
+            }
+
+            // Central Smart Address Capsule
+            HStack(spacing: 8) {
+                Button {
+                    appState.showAdBlockSheet = true
+                } label: {
+                    Image(systemName: appState.settings.adBlockEnabled ? "shield.lefthalf.filled" : "shield.slash")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(appState.settings.adBlockEnabled ? appState.settings.accent.color : Color.secondary)
+                }
+                .buttonStyle(NVSpringButtonStyle())
+
+                Button {
+                    appState.addressBarTargetTabID = appState.activeTabID
+                    appState.showAddressOverlay = true
+                    HapticsManager.shared.tap()
+                } label: {
+                    HStack(spacing: 5) {
+                        if let active = appState.activeTab, !active.isStartPage {
+                            Image(systemName: webManager.currentTLS.isSecure ? "lock.fill" : "exclamationmark.triangle.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(webManager.currentTLS.isSecure ? Color.secondary : Color.orange)
+                        } else if appState.isPrivateMode {
+                            Image(systemName: "hand.raised.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color.purple)
+                        }
+                        Text(addressDisplayText)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(appState.activeTab?.isStartPage == true ? Color.secondary : Color.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if webManager.isLoading {
+                    Button { webManager.stopLoading() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(NVSpringButtonStyle())
+                } else if appState.activeTab?.isStartPage == false {
+                    Menu {
+                        Button("Reload", systemImage: "arrow.clockwise") { webManager.reload(bypassCache: false) }
+                        Button("Reload Without Cache", systemImage: "arrow.triangle.2.circlepath") { webManager.reload(bypassCache: true) }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    } primaryAction: {
+                        webManager.reload(bypassCache: false)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 42)
+            .nvGlassCapsule()
+
+            // Right Compact Actions Pill: Tabs + Menu
+            HStack(spacing: 2) {
+                Button {
+                    if let id = appState.activeTabID { webManager.captureThumbnail(for: id) }
+                    appState.showTabSwitcher = true
+                } label: {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(Color.primary, lineWidth: 1.5)
+                            .frame(width: 19, height: 19)
+                        Text("\(appState.visibleTabs.count)")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                    }
+                    .frame(width: 34, height: 38)
+                }
+                .buttonStyle(NVSpringButtonStyle())
+
+                pageActionsMenu
+                    .frame(width: 34, height: 38)
+            }
+            .padding(.horizontal, 4)
+            .nvGlassCapsule()
+        }
+        .padding(.horizontal, 12)
+        .animation(NVSpring.snappy, value: webManager.canGoBack)
+    }
+
+    private var compactRestorerPill: some View {
+        Button {
+            withAnimation(NVSpring.bouncy) {
+                webManager.isToolbarHiddenByScroll = false
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: webManager.currentTLS.isSecure ? "lock.fill" : "globe")
+                    .font(.caption2)
+                Text(addressDisplayText)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .nvGlassCapsule()
+        }
+        .buttonStyle(NVSpringButtonStyle())
+    }
+
+    // MARK: - Dual-Pane Split View Workspace (Independent Address Bars on Both Panes!)
+
+    private func splitViewWorkspace(primary: BrowserTab, secondary: BrowserTab) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                splitPaneColumn(tab: primary, isPrimary: true)
+                Rectangle()
+                    .fill(Color.primary.opacity(0.14))
+                    .frame(width: 1.5)
+                splitPaneColumn(tab: secondary, isPrimary: false)
+            }
+
+            // Sleek Bottom Split Control Dock
+            HStack(spacing: 12) {
+                Button {
+                    appState.toggleDesktopWindowMode()
+                } label: {
+                    Label(appState.settings.isDesktopWindowMode ? "Landscape Locked" : "Desktop Landscape",
+                          systemImage: "ipad.landscape")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(appState.settings.isDesktopWindowMode ? appState.settings.accent.color : Color.secondary.opacity(0.15), in: Capsule())
+                        .foregroundStyle(appState.settings.isDesktopWindowMode ? Color.white : Color.primary)
+                }
+                .buttonStyle(NVSpringButtonStyle())
+
+                Button {
+                    withAnimation(NVSpring.bouncy) {
+                        let tmp = appState.activeTabID
+                        appState.activeTabID = appState.secondaryTabID
+                        appState.secondaryTabID = tmp
+                    }
+                    HapticsManager.shared.select()
+                } label: {
+                    Label("Swap", systemImage: "arrow.left.arrow.right")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .nvGlassCapsule()
+                }
+                .buttonStyle(NVSpringButtonStyle())
+
+                Spacer()
+
+                Button {
+                    if let id = appState.activeTabID { webManager.captureThumbnail(for: id) }
+                    appState.showTabSwitcher = true
+                } label: {
+                    Image(systemName: "square.on.square")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 34, height: 32)
+                        .nvGlassCapsule()
+                }
+                .buttonStyle(NVSpringButtonStyle())
+
+                Button {
+                    withAnimation(NVSpring.bouncy) {
+                        appState.isSplitViewEnabled = false
+                    }
+                } label: {
+                    Label("Exit Split", systemImage: "xmark")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(Color.red.opacity(0.15), in: Capsule())
+                        .foregroundStyle(Color.red)
+                }
+                .buttonStyle(NVSpringButtonStyle())
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(.ultraThinMaterial)
+        }
+    }
+
+    private func splitPaneColumn(tab: BrowserTab, isPrimary: Bool) -> some View {
+        VStack(spacing: 0) {
+            // Independent Mini Address Bar for THIS Pane
+            HStack(spacing: 6) {
+                Button {
+                    webManager.goBack(tabID: tab.id)
+                } label: {
+                    Image(systemName: "chevron.backward")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(webManager.canGoBack(tabID: tab.id) ? Color.primary : Color.secondary.opacity(0.35))
+                        .frame(width: 24, height: 28)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    appState.addressBarTargetTabID = tab.id
+                    appState.showAddressOverlay = true
+                    HapticsManager.shared.tap()
+                } label: {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(isPrimary ? appState.settings.accent.color : Color.secondary.opacity(0.4))
+                            .frame(width: 6, height: 6)
+                        Text(tab.isStartPage ? "Search or URL" : (tab.host.isEmpty ? tab.urlString : tab.host))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(tab.isStartPage ? Color.secondary : Color.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 28)
+                    .background(Color.secondary.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                if !tab.isStartPage {
+                    Button {
+                        webManager.reload(tabID: tab.id)
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+            .background(.ultraThinMaterial)
+
+            tabContentView(for: tab)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    // MARK: - Elevated Start Page (Zero Wrapping, Zero Overlap)
 
     @ViewBuilder
     private func tabContentView(for tab: BrowserTab) -> some View {
@@ -253,73 +507,90 @@ struct MainBrowserView: View {
             }
 
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 24) {
-                    // Header
+                VStack(alignment: .leading, spacing: 22) {
+                    // Clean Editorial Brand Header
                     HStack(alignment: .center) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(tab.isPrivate ? "Private Browsing" : "Nvirya")
-                                .font(.largeTitle.bold())
-                            Text(tab.isPrivate ? "History and cookies are not persisted" : "Fast, shielded native browsing")
-                                .font(.subheadline)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(tab.isPrivate ? "Private" : "Nvirya")
+                                .font(.system(size: 32, weight: .bold, design: .rounded))
+                            Text(tab.isPrivate ? "Non-persistent session" : "Native iOS Browser")
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button {
-                            appState.showSettingsSheet = true
-                        } label: {
-                            Image(systemName: "gearshape.fill")
-                                .font(.title3)
-                                .frame(width: 40, height: 40)
-                                .nvGlassCapsule()
-                        }
-                        .buttonStyle(NVSpringButtonStyle())
-                    }
-                    .padding(.top, 16)
+                        HStack(spacing: 8) {
+                            Button {
+                                appState.toggleDesktopWindowMode()
+                            } label: {
+                                Image(systemName: appState.settings.isDesktopWindowMode ? "ipad.landscape" : "iphone")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(appState.settings.isDesktopWindowMode ? appState.settings.accent.color : Color.primary)
+                                    .frame(width: 38, height: 38)
+                                    .nvGlassCapsule()
+                            }
+                            .buttonStyle(NVSpringButtonStyle())
 
-                    // Privacy Summary Pill
+                            Button {
+                                appState.showSettingsSheet = true
+                            } label: {
+                                Image(systemName: "gearshape.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(width: 38, height: 38)
+                                    .nvGlassCapsule()
+                            }
+                            .buttonStyle(NVSpringButtonStyle())
+                        }
+                    }
+                    .padding(.top, 12)
+
+                    // Compact Single-Line Shield Pill
                     Button {
                         appState.showAdBlockSheet = true
                     } label: {
-                        HStack(spacing: 14) {
+                        HStack(spacing: 12) {
                             Image(systemName: "shield.lefthalf.filled")
-                                .font(.title2)
+                                .font(.title3)
                                 .foregroundStyle(appState.settings.accent.color)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Nvirya Shield Active")
-                                    .font(.headline)
-                                Text("\(appState.adBlock.blockedNetworkCount + appState.adBlock.hiddenCosmeticCount) ads & trackers blocked · \(appState.adBlock.cleanedTrackingURLCount) links cleaned")
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Nvirya Shield")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Text("\(appState.adBlock.blockedNetworkCount + appState.adBlock.hiddenCosmeticCount) blocked · \(appState.adBlock.cleanedTrackingURLCount) links cleaned")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
                             Spacer()
                             Image(systemName: "chevron.right")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.tertiary)
                         }
-                        .padding(16)
-                        .nvGlassCard(cornerRadius: 20, interactive: true)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .nvGlassCard(cornerRadius: 18, interactive: true)
                     }
-                    .buttonStyle(NVSpringButtonStyle(scale: 0.97))
+                    .buttonStyle(NVSpringButtonStyle(scale: 0.98))
 
-                    // Quick Website Shortcuts (#113)
+                    // Favorites Grid
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Favorites")
-                            .font(.headline)
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 14) {
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 16) {
                             ForEach(appState.shortcuts) { item in
                                 Button {
                                     if let url = URL(string: item.urlString) {
                                         webManager.load(url: url, in: tab.id)
                                     }
                                 } label: {
-                                    VStack(spacing: 8) {
+                                    VStack(spacing: 7) {
                                         Image(systemName: item.systemImage)
-                                            .font(.title2)
+                                            .font(.title3)
                                             .foregroundStyle(appState.settings.accent.color)
-                                            .frame(width: 54, height: 54)
+                                            .frame(width: 56, height: 56)
                                             .nvGlassCard(cornerRadius: 16, interactive: true)
                                         Text(item.title)
-                                            .font(.caption)
+                                            .font(.caption2.weight(.medium))
                                             .foregroundStyle(.primary)
                                             .lineLimit(1)
                                     }
@@ -329,195 +600,70 @@ struct MainBrowserView: View {
                         }
                     }
 
-                    // Quick Tools Grid
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Workspace")
-                            .font(.headline)
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                            startToolCard(title: "Bookmarks", subtitle: "\(appState.bookmarks.count) saved", icon: "book.fill") {
-                                appState.showBookmarksSheet = true
+                    // Clean Horizontal Quick Access Strip (No awkward card wrapping!)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Quick Access")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                quickAccessPill(title: "Bookmarks", count: appState.bookmarks.count, icon: "book.fill") {
+                                    appState.showBookmarksSheet = true
+                                }
+                                quickAccessPill(title: "Reading List", count: appState.readingList.count, icon: "eyeglasses") {
+                                    appState.showReaderSheet = true
+                                }
+                                quickAccessPill(title: "Downloads", count: appState.downloads.downloads.count, icon: "arrow.down.circle.fill") {
+                                    appState.showDownloadsSheet = true
+                                }
+                                quickAccessPill(title: "Commands", count: nil, icon: "command") {
+                                    appState.showCommandPalette = true
+                                }
+                                quickAccessPill(title: "Split View", count: nil, icon: "rectangle.split.2x1") {
+                                    toggleSplitView()
+                                }
                             }
-                            startToolCard(title: "Reading List", subtitle: "\(appState.readingList.count) articles", icon: "eyeglasses") {
-                                appState.showReaderSheet = true
-                            }
-                            startToolCard(title: "Downloads", subtitle: "\(appState.downloads.downloads.count) files", icon: "arrow.down.circle.fill") {
-                                appState.showDownloadsSheet = true
-                            }
-                            startToolCard(title: "Command Palette", subtitle: "Quick actions", icon: "command") {
-                                appState.showCommandPalette = true
-                            }
+                            .padding(.vertical, 2)
                         }
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.bottom, 32)
+                .padding(.bottom, 96)
             }
         }
     }
 
-    private func startToolCard(title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {
+    private func quickAccessPill(title: String, count: Int?, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 Image(systemName: icon)
-                    .font(.title3)
+                    .font(.subheadline)
                     .foregroundStyle(appState.settings.accent.color)
-                    .frame(width: 34, height: 34)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                    Text(subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                if let count, count > 0 {
+                    Text("\(count)")
+                        .font(.caption2.bold().monospacedDigit())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(appState.settings.accent.color.opacity(0.16), in: Capsule())
+                        .foregroundStyle(appState.settings.accent.color)
                 }
-                Spacer()
-            }
-            .padding(12)
-            .nvGlassCard(cornerRadius: 16, interactive: true)
-        }
-        .buttonStyle(NVSpringButtonStyle(scale: 0.96))
-    }
-
-    // MARK: - Smart Address Bar & Customizable Toolbar
-
-    private var browserChromeBar: some View {
-        VStack(spacing: 8) {
-            // Address Capsule
-            HStack(spacing: 10) {
-                // HTTPS / Shield Button
-                Button {
-                    appState.showAdBlockSheet = true
-                } label: {
-                    Image(systemName: appState.settings.adBlockEnabled ? "shield.lefthalf.filled" : "shield.slash")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(appState.settings.adBlockEnabled ? appState.settings.accent.color : Color.secondary)
-                }
-                .buttonStyle(NVSpringButtonStyle())
-
-                // Address Display -> Opens Smart Overlay
-                Button {
-                    appState.showAddressOverlay = true
-                    HapticsManager.shared.tap()
-                } label: {
-                    HStack(spacing: 6) {
-                        if let active = appState.activeTab, !active.isStartPage {
-                            Image(systemName: webManager.currentTLS.isSecure ? "lock.fill" : "exclamationmark.triangle.fill")
-                                .font(.caption2)
-                                .foregroundStyle(webManager.currentTLS.isSecure ? Color.secondary : Color.orange)
-                        } else if appState.isPrivateMode {
-                            Image(systemName: "hand.raised.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.purple)
-                        }
-                        Text(addressDisplayText)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(appState.activeTab?.isStartPage == true ? .secondary : .primary)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                // Reload / Stop with Cache-Bypass Menu (#104)
-                if webManager.isLoading {
-                    Button { webManager.stopLoading() } label: {
-                        Image(systemName: "xmark")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    .buttonStyle(NVSpringButtonStyle())
-                } else if appState.activeTab?.isStartPage == false {
-                    Menu {
-                        Button("Reload", systemImage: "arrow.clockwise") { webManager.reload(bypassCache: false) }
-                        Button("Reload Without Cache", systemImage: "arrow.triangle.2.circlepath") { webManager.reload(bypassCache: true) }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.subheadline.weight(.semibold))
-                    } primaryAction: {
-                        webManager.reload(bypassCache: false)
-                    }
-                }
-
-                // Page Actions Menu (Full Utility Hub)
-                pageActionsMenu
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .nvGlassCapsule()
-            .padding(.horizontal, 12)
-
-            // Customizable Action Toolbar (#108)
-            HStack {
-                ForEach(appState.settings.toolbarItems) { item in
-                    Spacer(minLength: 0)
-                    toolbarButton(for: item)
-                    Spacer(minLength: 0)
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.bottom, 4)
         }
-        .padding(.top, 6)
-        .background(.ultraThinMaterial)
+        .buttonStyle(NVSpringButtonStyle(scale: 0.95))
     }
 
     private var addressDisplayText: String {
-        guard let tab = appState.activeTab else { return "Search or enter website" }
+        guard let tab = appState.activeTab else { return "Search or website" }
         if tab.isStartPage {
-            return tab.isPrivate ? "Private Search or URL" : "Search or enter website"
+            return tab.isPrivate ? "Private Search" : "Search or website"
         }
         return tab.host.isEmpty ? tab.urlString : tab.host
-    }
-
-    @ViewBuilder
-    private func toolbarButton(for item: ToolbarActionItem) -> some View {
-        Button {
-            performToolbarAction(item)
-        } label: {
-            ZStack {
-                if item == .tabs {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(Color.primary, lineWidth: 1.6)
-                            .frame(width: 21, height: 21)
-                        Text("\(appState.visibleTabs.count)")
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                    }
-                } else {
-                    Image(systemName: item.systemImage)
-                        .font(.system(size: 18, weight: .medium))
-                }
-            }
-            .frame(width: 42, height: 34)
-            .foregroundStyle(toolbarIconColor(for: item))
-        }
-        .buttonStyle(NVSpringButtonStyle())
-        .disabled((item == .back && !webManager.canGoBack) || (item == .forward && !webManager.canGoForward))
-    }
-
-    private func toolbarIconColor(for item: ToolbarActionItem) -> Color {
-        if item == .back && !webManager.canGoBack { return .secondary.opacity(0.35) }
-        if item == .forward && !webManager.canGoForward { return .secondary.opacity(0.35) }
-        if item == .adblock && appState.settings.adBlockEnabled { return appState.settings.accent.color }
-        return .primary
-    }
-
-    private func performToolbarAction(_ item: ToolbarActionItem) {
-        switch item {
-        case .back: webManager.goBack()
-        case .forward: webManager.goForward()
-        case .adblock: appState.showAdBlockSheet = true
-        case .newTab: _ = appState.createNewTab()
-        case .tabs:
-            if let id = appState.activeTabID { webManager.captureThumbnail(for: id) }
-            appState.showTabSwitcher = true
-        case .bookmarks: appState.showBookmarksSheet = true
-        case .devtools: appState.showDevToolsSheet = true
-        case .reader: openReaderMode()
-        case .share: shareCurrentPage()
-        case .commandPalette: appState.showCommandPalette = true
-        }
     }
 
     // MARK: - Rich Native Page Actions Menu
@@ -543,7 +689,7 @@ struct MainBrowserView: View {
                     }
                 }
 
-                Section("Share & Copy") {
+                Section("Share & QR") {
                     Button("Share Page", systemImage: "square.and.arrow.up") { shareCurrentPage() }
                     Button("Copy Clean URL", systemImage: "link") {
                         if let url = tab.url {
@@ -552,7 +698,7 @@ struct MainBrowserView: View {
                             appState.showToast("Clean URL copied")
                         }
                     }
-                    Button("Generate QR Code", systemImage: "qrcode") {
+                    Button("Page QR Code", systemImage: "qrcode") {
                         appState.showQRGeneratorURL = tab.urlString
                     }
                     Button("Translate Page", systemImage: "character.bubble") {
@@ -600,8 +746,8 @@ struct MainBrowserView: View {
                     }
                 }
 
-                Section("Mode & Utilities") {
-                    Button(tab.devicePreset.isDesktop ? "Force Mobile Mode" : "Force Desktop Mode",
+                Section("Tools") {
+                    Button(tab.devicePreset.isDesktop ? "Force Mobile Site" : "Force Desktop Site",
                            systemImage: tab.devicePreset.isDesktop ? "iphone" : "desktopcomputer") {
                         webManager.applyDevicePreset(tab.devicePreset.isDesktop ? .iPhoneSafari : .macSafari, for: tab.id)
                     }
@@ -624,76 +770,95 @@ struct MainBrowserView: View {
                 }
             }
 
-            Section("Browser") {
+            Section("Workspace & Window") {
+                Button(appState.settings.isDesktopWindowMode ? "Exit Desktop Landscape" : "Browser Desktop Mode (Landscape)",
+                       systemImage: "ipad.landscape") {
+                    appState.toggleDesktopWindowMode()
+                }
+                Button(appState.isSplitViewEnabled ? "Exit Split View" : "Split View", systemImage: "rectangle.split.2x1") {
+                    toggleSplitView()
+                }
+                Button("Command Palette", systemImage: "command") { appState.showCommandPalette = true }
                 Button("Developer Tools", systemImage: "hammer") { appState.showDevToolsSheet = true }
                 Button("Downloads", systemImage: "arrow.down.circle") { appState.showDownloadsSheet = true }
                 Button("Bookmarks & History", systemImage: "book") { appState.showBookmarksSheet = true }
                 Button("Userscripts", systemImage: "scroll") { appState.showUserscriptsSheet = true }
                 Button("Clipboard Helper", systemImage: "doc.on.clipboard") { appState.showClipboardHelper = true }
-                Button(appState.isSplitViewEnabled ? "Exit Split View" : "Split View", systemImage: "rectangle.split.2x1") {
-                    toggleSplitView()
-                }
                 Button("Settings", systemImage: "gearshape") { appState.showSettingsSheet = true }
             }
         } label: {
-            Image(systemName: "ellipsis.circle")
-                .font(.title3)
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.primary)
         }
     }
 
-    // MARK: - Element Picker Bar (#26)
+    // MARK: - Clean Non-Wrapping Element Picker Bar
 
     private var elementPickerBar: some View {
         VStack(spacing: 10) {
-            HStack {
-                Image(systemName: "eyedropper")
+            HStack(spacing: 8) {
+                Image(systemName: "eyedropper.halffull")
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(appState.settings.accent.color)
-                Text(webManager.pickerSelectedSelector.isEmpty ? "Tap any element on page to select" : webManager.pickerSelectedSelector)
+                Text(webManager.pickerSelectedSelector.isEmpty ? "Tap any element on page" : webManager.pickerSelectedSelector)
                     .font(.caption.monospaced())
-                    .lineLimit(2)
-                Spacer()
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 0)
             }
-            HStack(spacing: 10) {
-                Button { webManager.stepPickerDepth(-1) } label: {
-                    Label("Narrow", systemImage: "minus")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .nvGlassCapsule()
-                }
-                .buttonStyle(NVSpringButtonStyle())
 
-                Button { webManager.stepPickerDepth(1) } label: {
-                    Label("Widen (\(webManager.pickerDepth))", systemImage: "plus")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .nvGlassCapsule()
-                }
-                .buttonStyle(NVSpringButtonStyle())
+            HStack(spacing: 8) {
+                // Depth Stepper (Icon-only minus/plus so it NEVER wraps!)
+                HStack(spacing: 0) {
+                    Button { webManager.stepPickerDepth(-1) } label: {
+                        Image(systemName: "minus")
+                            .font(.caption.bold())
+                            .frame(width: 34, height: 32)
+                    }
+                    .buttonStyle(NVSpringButtonStyle())
 
-                Spacer()
+                    Text("L\(webManager.pickerDepth)")
+                        .font(.caption2.bold().monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 24)
+
+                    Button { webManager.stepPickerDepth(1) } label: {
+                        Image(systemName: "plus")
+                            .font(.caption.bold())
+                            .frame(width: 34, height: 32)
+                    }
+                    .buttonStyle(NVSpringButtonStyle())
+                }
+                .background(Color.secondary.opacity(0.14), in: Capsule())
+
+                Spacer(minLength: 4)
 
                 Button("Cancel") {
                     webManager.stopElementPicker()
                 }
-                .font(.caption.weight(.semibold))
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .frame(height: 34)
 
                 Button("Hide") {
                     webManager.confirmPickerRule()
                 }
-                .font(.caption.weight(.bold))
-                .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(appState.settings.accent.color, in: Capsule())
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 16)
+                .frame(height: 34)
+                .background(webManager.pickerSelectedSelector.isEmpty ? Color.secondary.opacity(0.3) : appState.settings.accent.color, in: Capsule())
                 .foregroundStyle(.white)
                 .disabled(webManager.pickerSelectedSelector.isEmpty)
             }
         }
-        .padding(14)
-        .nvGlassCard(cornerRadius: 20)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .nvGlassCard(cornerRadius: 22)
     }
 
-    // MARK: - Floating Action Buttons (#56, #110)
+    // MARK: - Optional Floating Buttons (Tucked cleanly above bar)
 
     private var floatingButtonsOverlay: some View {
         VStack {
@@ -704,22 +869,23 @@ struct MainBrowserView: View {
                         appState.showDevToolsSheet = true
                     } label: {
                         Image(systemName: "hammer.fill")
-                            .font(.body.weight(.semibold))
-                            .frame(width: 44, height: 44)
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 40, height: 40)
                             .nvGlassCapsule()
                     }
                     .buttonStyle(NVSpringButtonStyle())
                 }
                 Spacer()
                 if appState.settings.showFloatingActionButton {
-                    VStack(spacing: 10) {
+                    VStack(spacing: 8) {
                         if fabExpanded {
                             Button {
                                 fabExpanded = false
                                 appState.showCommandPalette = true
                             } label: {
                                 Image(systemName: "command")
-                                    .frame(width: 40, height: 40).nvGlassCapsule()
+                                    .font(.subheadline)
+                                    .frame(width: 38, height: 38).nvGlassCapsule()
                             }
                             .buttonStyle(NVSpringButtonStyle())
                             .transition(.scale.combined(with: .opacity))
@@ -729,7 +895,8 @@ struct MainBrowserView: View {
                                 _ = appState.createNewTab()
                             } label: {
                                 Image(systemName: "plus")
-                                    .frame(width: 40, height: 40).nvGlassCapsule()
+                                    .font(.subheadline)
+                                    .frame(width: 38, height: 38).nvGlassCapsule()
                             }
                             .buttonStyle(NVSpringButtonStyle())
                             .transition(.scale.combined(with: .opacity))
@@ -737,19 +904,19 @@ struct MainBrowserView: View {
                         Button {
                             withAnimation(NVSpring.bouncy) { fabExpanded.toggle() }
                         } label: {
-                            Image(systemName: fabExpanded ? "xmark" : "sparkles")
-                                .font(.body.weight(.semibold))
+                            Image(systemName: fabExpanded ? "xmark" : "command")
+                                .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.white)
-                                .frame(width: 48, height: 48)
+                                .frame(width: 44, height: 44)
                                 .background(appState.settings.accent.color, in: Circle())
-                                .shadow(color: appState.settings.accent.color.opacity(0.35), radius: 10, y: 4)
+                                .shadow(color: appState.settings.accent.color.opacity(0.3), radius: 8, y: 4)
                         }
                         .buttonStyle(NVSpringButtonStyle())
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, appState.settings.toolbarPosition == .bottom ? 116 : 24)
+            .padding(.horizontal, 14)
+            .padding(.bottom, appState.settings.toolbarPosition == .bottom ? 62 : 16)
         }
     }
 
@@ -786,8 +953,6 @@ struct MainBrowserView: View {
         }
     }
 }
-
-// MARK: - Small Identifiable & Share Helpers
 
 struct IdentifiableString: Identifiable {
     let id = UUID()

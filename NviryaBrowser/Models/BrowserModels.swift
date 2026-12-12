@@ -436,6 +436,7 @@ struct BrowserSettings: Codable, Equatable {
     var accent: AccentPreset = .cyan
     var toolbarPosition: ToolbarPosition = .bottom
     var toolbarAutoHide: Bool = true
+    var isDesktopWindowMode: Bool = false
     var showFloatingActionButton: Bool = false
     var showDevToolsFloatingButton: Bool = false
     var devToolsAutoHide: Bool = true

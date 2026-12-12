@@ -4,14 +4,10 @@ import UIKit
 // MARK: - Spring Motion System (iOS 18 / iOS 26 Tactile Physics)
 
 enum NVSpring {
-    /// Crisp, responsive spring for buttons, toggles, and tab selection.
-    static let snappy = Animation.spring(response: 0.30, dampingFraction: 0.72, blendDuration: 0.12)
-    /// Playful, bouncy spring for FABs, pills, and card pop-ins.
-    static let bouncy = Animation.spring(response: 0.42, dampingFraction: 0.64, blendDuration: 0.15)
-    /// Smooth spring for toolbar auto-hide, address bar expansion, and layout shifts.
-    static let smooth = Animation.spring(response: 0.46, dampingFraction: 0.84, blendDuration: 0.18)
-    /// Interactive spring for gestures and sheet detents.
-    static let interactive = Animation.interactiveSpring(response: 0.28, dampingFraction: 0.78, blendDuration: 0.08)
+    static let snappy = Animation.spring(response: 0.28, dampingFraction: 0.76, blendDuration: 0.1)
+    static let bouncy = Animation.spring(response: 0.40, dampingFraction: 0.66, blendDuration: 0.14)
+    static let smooth = Animation.spring(response: 0.44, dampingFraction: 0.86, blendDuration: 0.16)
+    static let interactive = Animation.interactiveSpring(response: 0.26, dampingFraction: 0.80, blendDuration: 0.08)
 }
 
 // MARK: - Haptics
@@ -27,39 +23,15 @@ final class HapticsManager {
     private let selectionGen = UISelectionFeedbackGenerator()
     private let notifyGen = UINotificationFeedbackGenerator()
 
-    func tap() {
-        guard isEnabled else { return }
-        lightGen.impactOccurred()
-    }
-
-    func pop() {
-        guard isEnabled else { return }
-        softGen.impactOccurred(intensity: 0.85)
-    }
-
-    func medium() {
-        guard isEnabled else { return }
-        mediumGen.impactOccurred()
-    }
-
-    func select() {
-        guard isEnabled else { return }
-        selectionGen.selectionChanged()
-    }
-
-    func success() {
-        guard isEnabled else { return }
-        notifyGen.notificationOccurred(.success)
-    }
-
-    func warning() {
-        guard isEnabled else { return }
-        notifyGen.notificationOccurred(.warning)
-    }
+    func tap() { guard isEnabled else { return }; lightGen.impactOccurred() }
+    func pop() { guard isEnabled else { return }; softGen.impactOccurred(intensity: 0.85) }
+    func medium() { guard isEnabled else { return }; mediumGen.impactOccurred() }
+    func select() { guard isEnabled else { return }; selectionGen.selectionChanged() }
+    func success() { guard isEnabled else { return }; notifyGen.notificationOccurred(.success) }
+    func warning() { guard isEnabled else { return }; notifyGen.notificationOccurred(.warning) }
 }
 
 // MARK: - Native iOS 18 & iOS 26 Liquid Glass Surfaces
-// Safely compiles on Xcode 16 (iOS 18 SDK) while automatically adopting iOS 26 Liquid Glass when compiled with Xcode 26+.
 
 struct NVGlassSurfaceModifier: ViewModifier {
     var cornerRadius: CGFloat
@@ -81,23 +53,22 @@ struct NVGlassSurfaceModifier: ViewModifier {
     @ViewBuilder
     private func ios18Glass(_ content: Content) -> some View {
         content
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(0.32),
-                                Color.white.opacity(0.08),
-                                Color.black.opacity(0.10)
+                                Color.white.opacity(0.42),
+                                Color.primary.opacity(0.06)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
-                        lineWidth: 0.75
+                        lineWidth: 0.65
                     )
             )
-            .shadow(color: Color.black.opacity(0.12), radius: 14, x: 0, y: 6)
+            .shadow(color: Color.black.opacity(0.08), radius: 12, x: 0, y: 4)
     }
 }
 
@@ -120,24 +91,24 @@ struct NVGlassCapsuleModifier: ViewModifier {
     @ViewBuilder
     private func ios18Capsule(_ content: Content) -> some View {
         content
-            .background(.ultraThinMaterial, in: Capsule())
+            .background(.regularMaterial, in: Capsule())
             .overlay(
                 Capsule()
                     .strokeBorder(
                         LinearGradient(
-                            colors: [Color.white.opacity(0.35), Color.white.opacity(0.08)],
+                            colors: [Color.white.opacity(0.45), Color.primary.opacity(0.08)],
                             startPoint: .top,
                             endPoint: .bottom
                         ),
-                        lineWidth: 0.75
+                        lineWidth: 0.65
                     )
             )
-            .shadow(color: Color.black.opacity(0.14), radius: 12, x: 0, y: 5)
+            .shadow(color: Color.black.opacity(0.10), radius: 10, x: 0, y: 4)
     }
 }
 
 extension View {
-    func nvGlassCard(cornerRadius: CGFloat = 22, interactive: Bool = false) -> some View {
+    func nvGlassCard(cornerRadius: CGFloat = 20, interactive: Bool = false) -> some View {
         modifier(NVGlassSurfaceModifier(cornerRadius: cornerRadius, isInteractive: interactive))
     }
 
@@ -162,6 +133,77 @@ struct NVSpringButtonStyle: ButtonStyle {
                     HapticsManager.shared.tap()
                 }
             }
+    }
+}
+
+// MARK: - Auto-Select-All UITextField for Address Bar
+
+struct SelectAllAddressField: UIViewRepresentable {
+    @Binding var text: String
+    var placeholder: String
+    var onSubmit: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeUIView(context: Context) -> UITextField {
+        let tf = UITextField()
+        tf.delegate = context.coordinator
+        tf.placeholder = placeholder
+        tf.font = .systemFont(ofSize: 16, weight: .regular)
+        tf.autocapitalizationType = .none
+        tf.autocorrectionType = .no
+        tf.keyboardType = .webSearch
+        tf.returnKeyType = .go
+        tf.clearButtonMode = .never
+        tf.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        tf.addTarget(context.coordinator, action: #selector(Coordinator.textChanged(_:)), for: .editingChanged)
+        DispatchQueue.main.async {
+            tf.becomeFirstResponder()
+            if !(tf.text ?? "").isEmpty {
+                tf.selectAll(nil)
+            }
+        }
+        return tf
+    }
+
+    func updateUIView(_ uiView: UITextField, context: Context) {
+        if uiView.text != text {
+            uiView.text = text
+        }
+    }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: SelectAllAddressField
+        init(_ parent: SelectAllAddressField) { self.parent = parent }
+
+        @objc func textChanged(_ sender: UITextField) {
+            parent.text = sender.text ?? ""
+        }
+
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            parent.onSubmit()
+            return true
+        }
+    }
+}
+
+// MARK: - Orientation Manager (Browser Desktop Mode — Force Landscape)
+
+@MainActor
+final class OrientationManager {
+    static var isDesktopLandscapeLocked: Bool = false
+
+    static func applyDesktopMode(_ enabled: Bool) {
+        isDesktopLandscapeLocked = enabled
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
+        let mask: UIInterfaceOrientationMask = enabled ? .landscape : .allButUpsideDown
+        let prefs = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: mask)
+        scene.requestGeometryUpdate(prefs) { _ in }
+        for window in scene.windows {
+            window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
     }
 }
 
