@@ -1,13 +1,14 @@
 import SwiftUI
 import UIKit
 
+/// Root browser screen decomposed into shallow child structs with a single `.sheet(item:)`
+/// and single `.fullScreenCover(item:)` router to keep SwiftUI's generic type depth minimal on iOS 18.
 struct MainBrowserView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var webManager: WebViewManager
 
     @State private var shareItems: [Any] = []
     @State private var showShareSheet: Bool = false
-    @State private var fabExpanded: Bool = false
 
     private var shouldHideFloatingButtons: Bool {
         webManager.isElementPickerActive || (appState.activeTab?.isStartPage == true)
@@ -15,66 +16,17 @@ struct MainBrowserView: View {
 
     var body: some View {
         ZStack {
-            // Main Browser Canvas
-            VStack(spacing: 0) {
-                if appState.settings.toolbarPosition == .top && !appState.isSplitViewEnabled {
-                    unifiedCompactBar
-                        .padding(.top, 4)
-                        .padding(.bottom, 6)
-                        .transition(.move(edge: .top).combined(with: .opacity))
+            BrowserCanvasView(
+                onShare: { items in
+                    shareItems = items
+                    showShareSheet = true
                 }
+            )
 
-                // Active Web Content or Dual-Pane Split View
-                ZStack {
-                    if appState.isSplitViewEnabled,
-                       let primary = appState.activeTab,
-                       let secID = appState.secondaryTabID,
-                       let secondary = appState.tabs.first(where: { $0.id == secID }) {
-                        splitViewWorkspace(primary: primary, secondary: secondary)
-                    } else if let active = appState.activeTab {
-                        tabContentView(for: active)
-                    }
-
-                    // Thin spring progress indicator
-                    if webManager.isLoading && webManager.estimatedProgress < 1.0 && !appState.isSplitViewEnabled {
-                        VStack {
-                            GeometryReader { geo in
-                                Capsule()
-                                    .fill(appState.settings.accent.color)
-                                    .frame(width: geo.size.width * max(0.06, webManager.estimatedProgress), height: 2.5)
-                                    .animation(NVSpring.smooth, value: webManager.estimatedProgress)
-                            }
-                            .frame(height: 2.5)
-                            Spacer()
-                        }
-                        .allowsHitTesting(false)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-
-            // Floating Bottom Compact Bar (when Bottom position & not Split View & not Picker)
-            if appState.settings.toolbarPosition == .bottom && !appState.isSplitViewEnabled && !webManager.isElementPickerActive {
-                VStack {
-                    Spacer()
-                    if webManager.isToolbarHiddenByScroll {
-                        compactRestorerPill
-                            .padding(.bottom, 6)
-                            .transition(.scale(scale: 0.85).combined(with: .opacity))
-                    } else {
-                        unifiedCompactBar
-                            .padding(.bottom, 6)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-                }
-                .animation(NVSpring.smooth, value: webManager.isToolbarHiddenByScroll)
-            }
-
-            // Element Picker Floating Bar (hides FABs, zero text wrapping)
             if webManager.isElementPickerActive {
                 VStack {
                     Spacer()
-                    elementPickerBar
+                    ElementPickerBarView()
                         .padding(.horizontal, 14)
                         .padding(.bottom, 10)
                 }
@@ -82,12 +34,10 @@ struct MainBrowserView: View {
                 .zIndex(30)
             }
 
-            // Optional Floating Action Buttons (never overlap Picker or Start Page)
             if !shouldHideFloatingButtons {
-                floatingButtonsOverlay
+                FloatingButtonsOverlayView()
             }
 
-            // Spring Toast Banner
             if let toast = appState.toastMessage {
                 VStack {
                     Text(toast)
@@ -105,118 +55,195 @@ struct MainBrowserView: View {
         .onChange(of: appState.activeTabID) { _, newID in
             webManager.syncActiveState(for: newID)
         }
-        // MARK: - Sheets & FullScreen Covers
-        .fullScreenCover(isPresented: $appState.showTabSwitcher) {
-            TabSwitcherView()
+        .fullScreenCover(item: $appState.activeCover) { cover in
+            switch cover {
+            case .tabSwitcher:
+                TabSwitcherView()
+            case .addressOverlay:
+                AddressBarOverlayView()
+            }
         }
-        .fullScreenCover(isPresented: $appState.showAddressOverlay) {
-            AddressBarOverlayView()
-        }
-        .sheet(isPresented: $appState.showAdBlockSheet) {
-            AdBlockShieldView()
-        }
-        .sheet(isPresented: $appState.showDevToolsSheet) {
-            DevToolsSheetView()
-        }
-        .sheet(isPresented: $appState.showReaderSheet) {
-            ReaderModeView()
-        }
-        .sheet(isPresented: $appState.showDownloadsSheet) {
-            DownloadsView()
-        }
-        .sheet(isPresented: $appState.showBookmarksSheet) {
-            BookmarksHistoryView()
-        }
-        .sheet(isPresented: $appState.showSettingsSheet) {
-            SettingsView()
-        }
-        .sheet(isPresented: $appState.showCommandPalette) {
-            CommandPaletteView()
-        }
-        .sheet(isPresented: $appState.showWebsiteInspector) {
-            WebsiteInspectorView()
-        }
-        .sheet(isPresented: $appState.showClipboardHelper) {
-            ClipboardHelperView()
-        }
-        .sheet(isPresented: $appState.showSiteNotesSheet) {
-            SiteNotesView()
-        }
-        .sheet(isPresented: $appState.showSiteProfilesSheet) {
-            SiteProfilesView()
-        }
-        .sheet(isPresented: $appState.showUserscriptsSheet) {
-            UserscriptManagerView()
-        }
-        .sheet(isPresented: $appState.showMediaPanelSheet) {
-            MediaControlPanelView()
-        }
-        .sheet(item: Binding(
-            get: { appState.showQRGeneratorURL.map { IdentifiableString(value: $0) } },
-            set: { appState.showQRGeneratorURL = $0?.value }
-        )) { item in
-            QRCodeGeneratorSheet(urlString: item.value)
-        }
-        .sheet(item: Binding(
-            get: { appState.showImageViewerURL.map { IdentifiableURL(url: $0) } },
-            set: { appState.showImageViewerURL = $0?.url }
-        )) { item in
-            ImageViewerSheet(imageURL: item.url)
-        }
-        .sheet(item: Binding(
-            get: { appState.showTranslateText.map { IdentifiableString(value: $0) } },
-            set: { appState.showTranslateText = $0?.value }
-        )) { item in
-            QuickTranslateSheet(sourceText: item.value)
+        .sheet(item: $appState.activeSheet) { sheet in
+            BrowserSheetRouterView(sheet: sheet)
         }
         .sheet(isPresented: $showShareSheet) {
             ActivityShareSheet(items: shareItems)
         }
-        .alert(
-            "Safe Browsing Warning",
-            isPresented: Binding(
-                get: { webManager.safeBrowsingWarning != nil },
-                set: { if !$0 { webManager.safeBrowsingWarning = nil } }
-            ),
-            presenting: webManager.safeBrowsingWarning
-        ) { warning in
-            Button("Go Back", role: .cancel) { webManager.safeBrowsingWarning = nil }
-            Button("Proceed Anyway", role: .destructive) {
-                appState.settings.safeBrowsingEnabled = false
-                webManager.load(url: warning.url, in: warning.tabID)
-                appState.settings.safeBrowsingEnabled = true
-                webManager.safeBrowsingWarning = nil
-            }
-        } message: { warning in
-            Text("\(warning.url.host ?? warning.url.absoluteString)\n\(warning.reason)")
-        }
-        .alert(
-            "Potentially Unsafe Download",
-            isPresented: Binding(
-                get: { appState.downloads.pendingRiskyDownload != nil },
-                set: { if !$0 { appState.downloads.pendingRiskyDownload = nil } }
-            ),
-            presenting: appState.downloads.pendingRiskyDownload
-        ) { item in
-            Button("Cancel", role: .cancel) { appState.downloads.pendingRiskyDownload = nil }
-            Button("Download Anyway", role: .destructive) {
-                appState.downloads.checkAndStartDownload(
-                    url: item.url,
-                    suggestedFilename: item.suggestedFilename,
-                    bypassWarning: true
-                )
-                appState.downloads.pendingRiskyDownload = nil
-            }
-        } message: { item in
-            Text("\(item.suggestedFilename)\n\(item.reason)")
+        .modifier(BrowserSecurityAlertsModifier())
+    }
+}
+
+// MARK: - Single Sheet Router (Replaces 16 Nested .sheet Modifiers)
+
+private struct BrowserSheetRouterView: View {
+    let sheet: AppState.ActiveSheet
+
+    var body: some View {
+        switch sheet {
+        case .adBlock: AdBlockShieldView()
+        case .devTools: DevToolsSheetView()
+        case .reader: ReaderModeView()
+        case .downloads: DownloadsView()
+        case .bookmarks: BookmarksHistoryView()
+        case .settings: SettingsView()
+        case .commandPalette: CommandPaletteView()
+        case .websiteInspector: WebsiteInspectorView()
+        case .clipboardHelper: ClipboardHelperView()
+        case .siteNotes: SiteNotesView()
+        case .siteProfiles: SiteProfilesView()
+        case .userscripts: UserscriptManagerView()
+        case .mediaPanel: MediaControlPanelView()
+        case .qrGenerator(let url): QRCodeGeneratorSheet(urlString: url)
+        case .imageViewer(let url): ImageViewerSheet(imageURL: url)
+        case .quickTranslate(let txt): QuickTranslateSheet(sourceText: txt)
         }
     }
+}
 
-    // MARK: - Unified Compact Floating Liquid Glass Bar (Single Row — Safari iOS 18/26)
+// MARK: - Extracted Security & Download Alerts
 
-    private var unifiedCompactBar: some View {
+private struct BrowserSecurityAlertsModifier: ViewModifier {
+    @EnvironmentObject var appState: AppState
+    @EnvironmentObject var webManager: WebViewManager
+
+    func body(content: Content) -> some View {
+        content
+            .alert(
+                "Safe Browsing Warning",
+                isPresented: Binding(
+                    get: { webManager.safeBrowsingWarning != nil },
+                    set: { if !$0 { webManager.safeBrowsingWarning = nil } }
+                ),
+                presenting: webManager.safeBrowsingWarning
+            ) { warning in
+                Button("Go Back", role: .cancel) { webManager.safeBrowsingWarning = nil }
+                Button("Proceed Anyway", role: .destructive) {
+                    appState.settings.safeBrowsingEnabled = false
+                    webManager.load(url: warning.url, in: warning.tabID)
+                    appState.settings.safeBrowsingEnabled = true
+                    webManager.safeBrowsingWarning = nil
+                }
+            } message: { warning in
+                Text("\(warning.url.host ?? warning.url.absoluteString)\n\(warning.reason)")
+            }
+            .alert(
+                "Potentially Unsafe Download",
+                isPresented: Binding(
+                    get: { appState.downloads.pendingRiskyDownload != nil },
+                    set: { if !$0 { appState.downloads.pendingRiskyDownload = nil } }
+                ),
+                presenting: appState.downloads.pendingRiskyDownload
+            ) { item in
+                Button("Cancel", role: .cancel) { appState.downloads.pendingRiskyDownload = nil }
+                Button("Download Anyway", role: .destructive) {
+                    appState.downloads.checkAndStartDownload(
+                        url: item.url,
+                        suggestedFilename: item.suggestedFilename,
+                        bypassWarning: true
+                    )
+                    appState.downloads.pendingRiskyDownload = nil
+                }
+            } message: { item in
+                Text("\(item.suggestedFilename)\n\(item.reason)")
+            }
+    }
+}
+
+// MARK: - Main Canvas (Web Content + Top/Bottom Compact Floating Bar)
+
+private struct BrowserCanvasView: View {
+    @EnvironmentObject var appState: AppState
+    @EnvironmentObject var webManager: WebViewManager
+    let onShare: ([Any]) -> Void
+
+    var body: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                if appState.settings.toolbarPosition == .top && !appState.isSplitViewEnabled {
+                    UnifiedCompactBarView(onShare: onShare)
+                        .padding(.top, 4)
+                        .padding(.bottom, 6)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+
+                ZStack {
+                    if appState.isSplitViewEnabled,
+                       let primary = appState.activeTab,
+                       let secID = appState.secondaryTabID,
+                       let secondary = appState.tabs.first(where: { $0.id == secID }) {
+                        SplitViewWorkspaceView(primary: primary, secondary: secondary)
+                    } else if let active = appState.activeTab {
+                        TabContentSlotView(tab: active)
+                    }
+
+                    if webManager.isLoading && webManager.estimatedProgress < 1.0 && !appState.isSplitViewEnabled {
+                        VStack {
+                            GeometryReader { geo in
+                                Capsule()
+                                    .fill(appState.settings.accent.color)
+                                    .frame(width: geo.size.width * max(0.06, webManager.estimatedProgress), height: 2.5)
+                                    .animation(NVSpring.smooth, value: webManager.estimatedProgress)
+                            }
+                            .frame(height: 2.5)
+                            Spacer()
+                        }
+                        .allowsHitTesting(false)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            if appState.settings.toolbarPosition == .bottom && !appState.isSplitViewEnabled && !webManager.isElementPickerActive {
+                VStack {
+                    Spacer()
+                    if webManager.isToolbarHiddenByScroll {
+                        CompactRestorerPillView()
+                            .padding(.bottom, 6)
+                            .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    } else {
+                        UnifiedCompactBarView(onShare: onShare)
+                            .padding(.bottom, 6)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(NVSpring.smooth, value: webManager.isToolbarHiddenByScroll)
+            }
+        }
+    }
+}
+
+// MARK: - Single Tab Slot
+
+private struct TabContentSlotView: View {
+    let tab: BrowserTab
+    @EnvironmentObject var webManager: WebViewManager
+
+    var body: some View {
+        if tab.isStartPage {
+            StartPageView(tab: tab)
+        } else {
+            WebViewRepresentable(tab: tab, manager: webManager)
+        }
+    }
+}
+
+// MARK: - Unified Compact Floating Liquid Glass Bar
+
+private struct UnifiedCompactBarView: View {
+    @EnvironmentObject var appState: AppState
+    @EnvironmentObject var webManager: WebViewManager
+    let onShare: ([Any]) -> Void
+
+    private var addressDisplayText: String {
+        guard let tab = appState.activeTab else { return "Search or website" }
+        if tab.isStartPage {
+            return tab.isPrivate ? "Private Search" : "Search or website"
+        }
+        return tab.host.isEmpty ? tab.urlString : tab.host
+    }
+
+    var body: some View {
         HStack(spacing: 8) {
-            // Back / Forward compact pill (shown when navigable)
             if webManager.canGoBack || webManager.canGoForward {
                 HStack(spacing: 2) {
                     Button { webManager.goBack() } label: {
@@ -243,10 +270,9 @@ struct MainBrowserView: View {
                 .transition(.scale(scale: 0.8).combined(with: .opacity))
             }
 
-            // Central Smart Address Capsule
             HStack(spacing: 8) {
                 Button {
-                    appState.showAdBlockSheet = true
+                    appState.activeSheet = .adBlock
                 } label: {
                     Image(systemName: appState.settings.adBlockEnabled ? "shield.lefthalf.filled" : "shield.slash")
                         .font(.system(size: 14, weight: .semibold))
@@ -256,7 +282,7 @@ struct MainBrowserView: View {
 
                 Button {
                     appState.addressBarTargetTabID = appState.activeTabID
-                    appState.showAddressOverlay = true
+                    appState.activeCover = .addressOverlay
                     HapticsManager.shared.tap()
                 } label: {
                     HStack(spacing: 5) {
@@ -320,11 +346,10 @@ struct MainBrowserView: View {
                     }
             )
 
-            // Right Compact Actions Pill: Tabs + Menu
             HStack(spacing: 2) {
                 Button {
                     if let id = appState.activeTabID { webManager.captureThumbnail(for: id) }
-                    appState.showTabSwitcher = true
+                    appState.activeCover = .tabSwitcher
                 } label: {
                     ZStack {
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -337,7 +362,7 @@ struct MainBrowserView: View {
                 }
                 .buttonStyle(NVSpringButtonStyle())
 
-                pageActionsMenu
+                PageActionsMenuView(onShare: onShare)
                     .frame(width: 34, height: 38)
             }
             .padding(.horizontal, 4)
@@ -346,8 +371,13 @@ struct MainBrowserView: View {
         .padding(.horizontal, 12)
         .animation(NVSpring.snappy, value: webManager.canGoBack)
     }
+}
 
-    private var compactRestorerPill: some View {
+private struct CompactRestorerPillView: View {
+    @EnvironmentObject var appState: AppState
+    @EnvironmentObject var webManager: WebViewManager
+
+    var body: some View {
         Button {
             withAnimation(NVSpring.bouncy) {
                 webManager.isToolbarHiddenByScroll = false
@@ -356,7 +386,7 @@ struct MainBrowserView: View {
             HStack(spacing: 6) {
                 Image(systemName: webManager.currentTLS.isSecure ? "lock.fill" : "globe")
                     .font(.caption2)
-                Text(addressDisplayText)
+                Text(appState.activeTab?.host.isEmpty == false ? (appState.activeTab?.host ?? "Nvirya") : "Nvirya")
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
             }
@@ -366,21 +396,160 @@ struct MainBrowserView: View {
         }
         .buttonStyle(NVSpringButtonStyle())
     }
+}
 
-    // MARK: - Dual-Pane Split View Workspace (Independent Address Bars on Both Panes!)
+// MARK: - Page Actions Menu
 
-    private func splitViewWorkspace(primary: BrowserTab, secondary: BrowserTab) -> some View {
+private struct PageActionsMenuView: View {
+    @EnvironmentObject var appState: AppState
+    @EnvironmentObject var webManager: WebViewManager
+    let onShare: ([Any]) -> Void
+
+    var body: some View {
+        Menu {
+            if let tab = appState.activeTab, !tab.isStartPage {
+                Section {
+                    Button(appState.isBookmarked(tab.urlString) ? "Remove Bookmark" : "Add Bookmark",
+                           systemImage: appState.isBookmarked(tab.urlString) ? "bookmark.fill" : "bookmark") {
+                        appState.toggleBookmarkForActiveTab()
+                    }
+                    Button("Add to Reading List", systemImage: "eyeglasses") {
+                        Task {
+                            let art = await webManager.extractReaderArticle()
+                            let txt = art?.blocks.map(\.text).joined(separator: "\n\n")
+                            appState.addToReadingList(title: tab.title, urlString: tab.urlString, offlineText: txt)
+                        }
+                    }
+                    Button("Reader Mode", systemImage: "doc.plaintext") {
+                        Task {
+                            _ = await webManager.extractReaderArticle()
+                            appState.activeSheet = .reader
+                        }
+                    }
+                    Button(tab.isDarkModeInjected ? "Disable Dark Mode" : "Dark Mode Injection", systemImage: "moon.stars") {
+                        webManager.toggleDarkModeInjection(for: tab.id)
+                    }
+                }
+
+                Section("Share & QR") {
+                    Button("Share Page", systemImage: "square.and.arrow.up") {
+                        if let url = tab.url { onShare([tab.title, url]) }
+                    }
+                    Button("Copy Clean URL", systemImage: "link") {
+                        if let url = tab.url {
+                            let cleaned = appState.adBlock.cleanURL(url).url.absoluteString
+                            appState.copyToClipboard(cleaned, sourceHost: tab.host)
+                            appState.showToast("Clean URL copied")
+                        }
+                    }
+                    Button("Page QR Code", systemImage: "qrcode") {
+                        appState.activeSheet = .qrGenerator(tab.urlString)
+                    }
+                    Button("Translate Page", systemImage: "character.bubble") {
+                        if let encoded = tab.urlString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                           let trURL = URL(string: "https://translate.google.com/translate?sl=auto&tl=vi&u=\(encoded)") {
+                            webManager.load(url: trURL, in: tab.id)
+                        }
+                    }
+                    Button("Quick Translate Selection", systemImage: "text.bubble") {
+                        Task {
+                            let sel = await webManager.executeJS("window.getSelection ? window.getSelection().toString() : ''")
+                            appState.activeSheet = .quickTranslate(sel.isEmpty ? tab.title : sel)
+                        }
+                    }
+                    Button("Open in External App", systemImage: "arrow.up.forward.app") {
+                        if let url = tab.url { UIApplication.shared.open(url) }
+                    }
+                }
+
+                Section("Capture & Export") {
+                    Button("Page Screenshot", systemImage: "camera.viewfinder") {
+                        Task {
+                            if let img = await webManager.captureVisibleScreenshot() {
+                                UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
+                                appState.showToast("Screenshot saved to Photos")
+                            }
+                        }
+                    }
+                    Button("Full-Page PDF Export", systemImage: "doc.richtext") {
+                        Task {
+                            if let data = await webManager.captureFullPagePDFData(),
+                               let fileURL = appState.downloads.saveExportedData(data, filename: "\(tab.host.isEmpty ? "page" : tab.host).pdf", mime: "application/pdf") {
+                                onShare([fileURL])
+                            }
+                        }
+                    }
+                    Button("Export Web Archive", systemImage: "archivebox") {
+                        Task {
+                            if let url = await webManager.exportWebArchive() { onShare([url]) }
+                        }
+                    }
+                }
+
+                Section("Tools") {
+                    Button(tab.devicePreset.isDesktop ? "Force Mobile Site" : "Force Desktop Site",
+                           systemImage: tab.devicePreset.isDesktop ? "iphone" : "desktopcomputer") {
+                        webManager.applyDevicePreset(tab.devicePreset.isDesktop ? .iPhoneSafari : .macSafari, for: tab.id)
+                    }
+                    Button("Element Picker", systemImage: "eyedropper") { webManager.startElementPicker() }
+                    Button("Media & Images", systemImage: "play.square.stack") {
+                        Task { await webManager.refreshDevToolsSnapshot() }
+                        appState.activeSheet = .mediaPanel
+                    }
+                    Button("Website Inspector", systemImage: "magnifyingglass.circle") { appState.activeSheet = .websiteInspector }
+                    Button("Site Notes", systemImage: "note.text") { appState.activeSheet = .siteNotes }
+                    Button("Site Profile", systemImage: "slider.horizontal.3") { appState.activeSheet = .siteProfiles }
+                }
+            }
+
+            Section("Workspace & Window") {
+                Button(appState.settings.isDesktopWindowMode ? "Exit Desktop Landscape" : "Browser Desktop Mode (Landscape)",
+                       systemImage: "ipad.landscape") {
+                    appState.toggleDesktopWindowMode()
+                }
+                Button(appState.isSplitViewEnabled ? "Exit Split View" : "Split View", systemImage: "rectangle.split.2x1") {
+                    withAnimation(NVSpring.bouncy) {
+                        if appState.isSplitViewEnabled {
+                            appState.isSplitViewEnabled = false
+                        } else {
+                            appState.secondaryTabID = appState.visibleTabs.first(where: { $0.id != appState.activeTabID })?.id ?? appState.createNewTab(inBackground: true).id
+                            appState.isSplitViewEnabled = true
+                        }
+                    }
+                }
+                Button("Command Palette", systemImage: "command") { appState.activeSheet = .commandPalette }
+                Button("Developer Tools", systemImage: "hammer") { appState.activeSheet = .devTools }
+                Button("Downloads", systemImage: "arrow.down.circle") { appState.activeSheet = .downloads }
+                Button("Bookmarks & History", systemImage: "book") { appState.activeSheet = .bookmarks }
+                Button("Userscripts", systemImage: "scroll") { appState.activeSheet = .userscripts }
+                Button("Clipboard Helper", systemImage: "doc.on.clipboard") { appState.activeSheet = .clipboardHelper }
+                Button("Settings", systemImage: "gearshape") { appState.activeSheet = .settings }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.primary)
+        }
+    }
+}
+
+// MARK: - Dual-Pane Split View Workspace
+
+private struct SplitViewWorkspaceView: View {
+    let primary: BrowserTab
+    let secondary: BrowserTab
+    @EnvironmentObject var appState: AppState
+    @EnvironmentObject var webManager: WebViewManager
+
+    var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
                 splitPaneColumn(tab: primary, isPrimary: true)
-                Rectangle()
-                    .fill(Color.primary.opacity(0.14))
-                    .frame(width: 1.5)
+                Rectangle().fill(Color.primary.opacity(0.14)).frame(width: 1.5)
                 splitPaneColumn(tab: secondary, isPrimary: false)
             }
 
-            // Sleek Bottom Split Control Dock
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Button {
                     appState.toggleDesktopWindowMode()
                 } label: {
@@ -414,7 +583,7 @@ struct MainBrowserView: View {
 
                 Button {
                     if let id = appState.activeTabID { webManager.captureThumbnail(for: id) }
-                    appState.showTabSwitcher = true
+                    appState.activeCover = .tabSwitcher
                 } label: {
                     Image(systemName: "square.on.square")
                         .font(.caption.weight(.semibold))
@@ -424,9 +593,7 @@ struct MainBrowserView: View {
                 .buttonStyle(NVSpringButtonStyle())
 
                 Button {
-                    withAnimation(NVSpring.bouncy) {
-                        appState.isSplitViewEnabled = false
-                    }
+                    withAnimation(NVSpring.bouncy) { appState.isSplitViewEnabled = false }
                 } label: {
                     Label("Exit Split", systemImage: "xmark")
                         .font(.caption.weight(.semibold))
@@ -445,11 +612,8 @@ struct MainBrowserView: View {
 
     private func splitPaneColumn(tab: BrowserTab, isPrimary: Bool) -> some View {
         VStack(spacing: 0) {
-            // Independent Mini Address Bar for THIS Pane
             HStack(spacing: 6) {
-                Button {
-                    webManager.goBack(tabID: tab.id)
-                } label: {
+                Button { webManager.goBack(tabID: tab.id) } label: {
                     Image(systemName: "chevron.backward")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(webManager.canGoBack(tabID: tab.id) ? Color.primary : Color.secondary.opacity(0.35))
@@ -459,7 +623,7 @@ struct MainBrowserView: View {
 
                 Button {
                     appState.addressBarTargetTabID = tab.id
-                    appState.showAddressOverlay = true
+                    appState.activeCover = .addressOverlay
                     HapticsManager.shared.tap()
                 } label: {
                     HStack(spacing: 4) {
@@ -479,9 +643,7 @@ struct MainBrowserView: View {
                 .buttonStyle(.plain)
 
                 if !tab.isStartPage {
-                    Button {
-                        webManager.reload(tabID: tab.id)
-                    } label: {
+                    Button { webManager.reload(tabID: tab.id) } label: {
                         Image(systemName: "arrow.clockwise")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
@@ -494,23 +656,20 @@ struct MainBrowserView: View {
             .padding(.vertical, 5)
             .background(.ultraThinMaterial)
 
-            tabContentView(for: tab)
+            TabContentSlotView(tab: tab)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
+}
 
-    // MARK: - Elevated Start Page (Zero Wrapping, Zero Overlap)
+// MARK: - Peak Editorial Start Page
 
-    @ViewBuilder
-    private func tabContentView(for tab: BrowserTab) -> some View {
-        if tab.isStartPage {
-            startPageView(for: tab)
-        } else {
-            WebViewRepresentable(tab: tab, manager: webManager)
-        }
-    }
+private struct StartPageView: View {
+    let tab: BrowserTab
+    @EnvironmentObject var appState: AppState
+    @EnvironmentObject var webManager: WebViewManager
 
-    private func startPageView(for tab: BrowserTab) -> some View {
+    var body: some View {
         ZStack {
             if let bg = appState.homeBackgroundImage {
                 Image(uiImage: bg)
@@ -524,7 +683,6 @@ struct MainBrowserView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 22) {
-                    // Peak Editorial Brand Header with Nvirya Emblem
                     HStack(alignment: .center, spacing: 12) {
                         Image("LaunchLogo")
                             .resizable()
@@ -539,9 +697,7 @@ struct MainBrowserView: View {
                         }
                         Spacer()
                         HStack(spacing: 8) {
-                            Button {
-                                appState.toggleDesktopWindowMode()
-                            } label: {
+                            Button { appState.toggleDesktopWindowMode() } label: {
                                 Image(systemName: appState.settings.isDesktopWindowMode ? "ipad.landscape" : "iphone")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(appState.settings.isDesktopWindowMode ? appState.settings.accent.color : Color.primary)
@@ -550,9 +706,7 @@ struct MainBrowserView: View {
                             }
                             .buttonStyle(NVSpringButtonStyle())
 
-                            Button {
-                                appState.showSettingsSheet = true
-                            } label: {
+                            Button { appState.activeSheet = .settings } label: {
                                 Image(systemName: "gearshape.fill")
                                     .font(.subheadline.weight(.semibold))
                                     .frame(width: 38, height: 38)
@@ -563,10 +717,7 @@ struct MainBrowserView: View {
                     }
                     .padding(.top, 12)
 
-                    // Compact Single-Line Shield Pill
-                    Button {
-                        appState.showAdBlockSheet = true
-                    } label: {
+                    Button { appState.activeSheet = .adBlock } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "shield.lefthalf.filled")
                                 .font(.title3)
@@ -591,7 +742,6 @@ struct MainBrowserView: View {
                     }
                     .buttonStyle(NVSpringButtonStyle(scale: 0.98))
 
-                    // Favorites Grid
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Favorites")
                             .font(.subheadline.weight(.semibold))
@@ -620,7 +770,6 @@ struct MainBrowserView: View {
                         }
                     }
 
-                    // Clean Horizontal Quick Access Strip (No awkward card wrapping!)
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Quick Access")
                             .font(.subheadline.weight(.semibold))
@@ -628,19 +777,22 @@ struct MainBrowserView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 10) {
                                 quickAccessPill(title: "Bookmarks", count: appState.bookmarks.count, icon: "book.fill") {
-                                    appState.showBookmarksSheet = true
+                                    appState.activeSheet = .bookmarks
                                 }
                                 quickAccessPill(title: "Reading List", count: appState.readingList.count, icon: "eyeglasses") {
-                                    appState.showReaderSheet = true
+                                    appState.activeSheet = .reader
                                 }
                                 quickAccessPill(title: "Downloads", count: appState.downloads.downloads.count, icon: "arrow.down.circle.fill") {
-                                    appState.showDownloadsSheet = true
+                                    appState.activeSheet = .downloads
                                 }
                                 quickAccessPill(title: "Commands", count: nil, icon: "command") {
-                                    appState.showCommandPalette = true
+                                    appState.activeSheet = .commandPalette
                                 }
                                 quickAccessPill(title: "Split View", count: nil, icon: "rectangle.split.2x1") {
-                                    toggleSplitView()
+                                    withAnimation(NVSpring.bouncy) {
+                                        appState.secondaryTabID = appState.visibleTabs.first(where: { $0.id != appState.activeTabID })?.id ?? appState.createNewTab(inBackground: true).id
+                                        appState.isSplitViewEnabled = true
+                                    }
                                 }
                             }
                             .padding(.vertical, 2)
@@ -677,145 +829,15 @@ struct MainBrowserView: View {
         }
         .buttonStyle(NVSpringButtonStyle(scale: 0.95))
     }
+}
 
-    private var addressDisplayText: String {
-        guard let tab = appState.activeTab else { return "Search or website" }
-        if tab.isStartPage {
-            return tab.isPrivate ? "Private Search" : "Search or website"
-        }
-        return tab.host.isEmpty ? tab.urlString : tab.host
-    }
+// MARK: - Element Picker Bar & Floating Buttons
 
-    // MARK: - Rich Native Page Actions Menu
+private struct ElementPickerBarView: View {
+    @EnvironmentObject var appState: AppState
+    @EnvironmentObject var webManager: WebViewManager
 
-    private var pageActionsMenu: some View {
-        Menu {
-            if let tab = appState.activeTab, !tab.isStartPage {
-                Section {
-                    Button(appState.isBookmarked(tab.urlString) ? "Remove Bookmark" : "Add Bookmark",
-                           systemImage: appState.isBookmarked(tab.urlString) ? "bookmark.fill" : "bookmark") {
-                        appState.toggleBookmarkForActiveTab()
-                    }
-                    Button("Add to Reading List", systemImage: "eyeglasses") {
-                        Task {
-                            let art = await webManager.extractReaderArticle()
-                            let txt = art?.blocks.map(\.text).joined(separator: "\n\n")
-                            appState.addToReadingList(title: tab.title, urlString: tab.urlString, offlineText: txt)
-                        }
-                    }
-                    Button("Reader Mode", systemImage: "doc.plaintext") { openReaderMode() }
-                    Button(tab.isDarkModeInjected ? "Disable Dark Mode" : "Dark Mode Injection", systemImage: "moon.stars") {
-                        webManager.toggleDarkModeInjection(for: tab.id)
-                    }
-                }
-
-                Section("Share & QR") {
-                    Button("Share Page", systemImage: "square.and.arrow.up") { shareCurrentPage() }
-                    Button("Copy Clean URL", systemImage: "link") {
-                        if let url = tab.url {
-                            let cleaned = appState.adBlock.cleanURL(url).url.absoluteString
-                            appState.copyToClipboard(cleaned, sourceHost: tab.host)
-                            appState.showToast("Clean URL copied")
-                        }
-                    }
-                    Button("Page QR Code", systemImage: "qrcode") {
-                        appState.showQRGeneratorURL = tab.urlString
-                    }
-                    Button("Translate Page", systemImage: "character.bubble") {
-                        if let encoded = tab.urlString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-                           let trURL = URL(string: "https://translate.google.com/translate?sl=auto&tl=vi&u=\(encoded)") {
-                            webManager.load(url: trURL, in: tab.id)
-                        }
-                    }
-                    Button("Quick Translate Selection", systemImage: "text.bubble") {
-                        Task {
-                            let sel = await webManager.executeJS("window.getSelection ? window.getSelection().toString() : ''")
-                            appState.showTranslateText = sel.isEmpty ? tab.title : sel
-                        }
-                    }
-                    Button("Open in External App", systemImage: "arrow.up.forward.app") {
-                        if let url = tab.url { UIApplication.shared.open(url) }
-                    }
-                }
-
-                Section("Capture & Export") {
-                    Button("Page Screenshot", systemImage: "camera.viewfinder") {
-                        Task {
-                            if let img = await webManager.captureVisibleScreenshot() {
-                                UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
-                                appState.showToast("Screenshot saved to Photos")
-                            }
-                        }
-                    }
-                    Button("Full-Page PDF Export", systemImage: "doc.richtext") {
-                        Task {
-                            if let data = await webManager.captureFullPagePDFData(),
-                               let fileURL = appState.downloads.saveExportedData(data, filename: "\(tab.host.isEmpty ? "page" : tab.host).pdf", mime: "application/pdf") {
-                                shareItems = [fileURL]
-                                showShareSheet = true
-                            }
-                        }
-                    }
-                    Button("Export Web Archive", systemImage: "archivebox") {
-                        Task {
-                            if let url = await webManager.exportWebArchive() {
-                                shareItems = [url]
-                                showShareSheet = true
-                            }
-                        }
-                    }
-                }
-
-                Section("Tools") {
-                    Button(tab.devicePreset.isDesktop ? "Force Mobile Site" : "Force Desktop Site",
-                           systemImage: tab.devicePreset.isDesktop ? "iphone" : "desktopcomputer") {
-                        webManager.applyDevicePreset(tab.devicePreset.isDesktop ? .iPhoneSafari : .macSafari, for: tab.id)
-                    }
-                    Button("Element Picker", systemImage: "eyedropper") {
-                        webManager.startElementPicker()
-                    }
-                    Button("Media & Images", systemImage: "play.square.stack") {
-                        Task { await webManager.refreshDevToolsSnapshot() }
-                        appState.showMediaPanelSheet = true
-                    }
-                    Button("Website Inspector", systemImage: "magnifyingglass.circle") {
-                        appState.showWebsiteInspector = true
-                    }
-                    Button("Site Notes", systemImage: "note.text") {
-                        appState.showSiteNotesSheet = true
-                    }
-                    Button("Site Profile", systemImage: "slider.horizontal.3") {
-                        appState.showSiteProfilesSheet = true
-                    }
-                }
-            }
-
-            Section("Workspace & Window") {
-                Button(appState.settings.isDesktopWindowMode ? "Exit Desktop Landscape" : "Browser Desktop Mode (Landscape)",
-                       systemImage: "ipad.landscape") {
-                    appState.toggleDesktopWindowMode()
-                }
-                Button(appState.isSplitViewEnabled ? "Exit Split View" : "Split View", systemImage: "rectangle.split.2x1") {
-                    toggleSplitView()
-                }
-                Button("Command Palette", systemImage: "command") { appState.showCommandPalette = true }
-                Button("Developer Tools", systemImage: "hammer") { appState.showDevToolsSheet = true }
-                Button("Downloads", systemImage: "arrow.down.circle") { appState.showDownloadsSheet = true }
-                Button("Bookmarks & History", systemImage: "book") { appState.showBookmarksSheet = true }
-                Button("Userscripts", systemImage: "scroll") { appState.showUserscriptsSheet = true }
-                Button("Clipboard Helper", systemImage: "doc.on.clipboard") { appState.showClipboardHelper = true }
-                Button("Settings", systemImage: "gearshape") { appState.showSettingsSheet = true }
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.primary)
-        }
-    }
-
-    // MARK: - Clean Non-Wrapping Element Picker Bar
-
-    private var elementPickerBar: some View {
+    var body: some View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "eyedropper.halffull")
@@ -829,12 +851,9 @@ struct MainBrowserView: View {
             }
 
             HStack(spacing: 8) {
-                // Depth Stepper (Icon-only minus/plus so it NEVER wraps!)
                 HStack(spacing: 0) {
                     Button { webManager.stepPickerDepth(-1) } label: {
-                        Image(systemName: "minus")
-                            .font(.caption.bold())
-                            .frame(width: 34, height: 32)
+                        Image(systemName: "minus").font(.caption.bold()).frame(width: 34, height: 32)
                     }
                     .buttonStyle(NVSpringButtonStyle())
 
@@ -844,9 +863,7 @@ struct MainBrowserView: View {
                         .frame(minWidth: 24)
 
                     Button { webManager.stepPickerDepth(1) } label: {
-                        Image(systemName: "plus")
-                            .font(.caption.bold())
-                            .frame(width: 34, height: 32)
+                        Image(systemName: "plus").font(.caption.bold()).frame(width: 34, height: 32)
                     }
                     .buttonStyle(NVSpringButtonStyle())
                 }
@@ -854,40 +871,37 @@ struct MainBrowserView: View {
 
                 Spacer(minLength: 4)
 
-                Button("Cancel") {
-                    webManager.stopElementPicker()
-                }
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
-                .frame(height: 34)
+                Button("Cancel") { webManager.stopElementPicker() }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .frame(height: 34)
 
-                Button("Hide") {
-                    webManager.confirmPickerRule()
-                }
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 16)
-                .frame(height: 34)
-                .background(webManager.pickerSelectedSelector.isEmpty ? Color.secondary.opacity(0.3) : appState.settings.accent.color, in: Capsule())
-                .foregroundStyle(.white)
-                .disabled(webManager.pickerSelectedSelector.isEmpty)
+                Button("Hide") { webManager.confirmPickerRule() }
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 16)
+                    .frame(height: 34)
+                    .background(webManager.pickerSelectedSelector.isEmpty ? Color.secondary.opacity(0.3) : appState.settings.accent.color, in: Capsule())
+                    .foregroundStyle(.white)
+                    .disabled(webManager.pickerSelectedSelector.isEmpty)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .nvGlassCard(cornerRadius: 22)
     }
+}
 
-    // MARK: - Optional Floating Buttons (Tucked cleanly above bar)
+private struct FloatingButtonsOverlayView: View {
+    @EnvironmentObject var appState: AppState
+    @State private var fabExpanded: Bool = false
 
-    private var floatingButtonsOverlay: some View {
+    var body: some View {
         VStack {
             Spacer()
             HStack {
                 if appState.settings.showDevToolsFloatingButton {
-                    Button {
-                        appState.showDevToolsSheet = true
-                    } label: {
+                    Button { appState.activeSheet = .devTools } label: {
                         Image(systemName: "hammer.fill")
                             .font(.subheadline.weight(.semibold))
                             .frame(width: 40, height: 40)
@@ -901,11 +915,9 @@ struct MainBrowserView: View {
                         if fabExpanded {
                             Button {
                                 fabExpanded = false
-                                appState.showCommandPalette = true
+                                appState.activeSheet = .commandPalette
                             } label: {
-                                Image(systemName: "command")
-                                    .font(.subheadline)
-                                    .frame(width: 38, height: 38).nvGlassCapsule()
+                                Image(systemName: "command").font(.subheadline).frame(width: 38, height: 38).nvGlassCapsule()
                             }
                             .buttonStyle(NVSpringButtonStyle())
                             .transition(.scale.combined(with: .opacity))
@@ -914,9 +926,7 @@ struct MainBrowserView: View {
                                 fabExpanded = false
                                 _ = appState.createNewTab()
                             } label: {
-                                Image(systemName: "plus")
-                                    .font(.subheadline)
-                                    .frame(width: 38, height: 38).nvGlassCapsule()
+                                Image(systemName: "plus").font(.subheadline).frame(width: 38, height: 38).nvGlassCapsule()
                             }
                             .buttonStyle(NVSpringButtonStyle())
                             .transition(.scale.combined(with: .opacity))
@@ -939,49 +949,16 @@ struct MainBrowserView: View {
             .padding(.bottom, appState.settings.toolbarPosition == .bottom ? 62 : 16)
         }
     }
-
-    // MARK: - Helpers
-
-    private func openReaderMode() {
-        Task {
-            _ = await webManager.extractReaderArticle()
-            appState.showReaderSheet = true
-        }
-    }
-
-    private func shareCurrentPage() {
-        guard let tab = appState.activeTab else { return }
-        if let url = tab.url {
-            shareItems = [tab.title, url]
-            showShareSheet = true
-        }
-    }
-
-    private func toggleSplitView() {
-        withAnimation(NVSpring.bouncy) {
-            if appState.isSplitViewEnabled {
-                appState.isSplitViewEnabled = false
-            } else {
-                if let other = appState.visibleTabs.first(where: { $0.id != appState.activeTabID }) {
-                    appState.secondaryTabID = other.id
-                } else {
-                    let created = appState.createNewTab(inBackground: true)
-                    appState.secondaryTabID = created.id
-                }
-                appState.isSplitViewEnabled = true
-            }
-        }
-    }
 }
 
 struct IdentifiableString: Identifiable {
+    let id = UUID()
     let value: String
-    var id: String { value }
 }
 
 struct IdentifiableURL: Identifiable {
+    let id = UUID()
     let url: URL
-    var id: String { url.absoluteString }
 }
 
 struct ActivityShareSheet: UIViewControllerRepresentable {

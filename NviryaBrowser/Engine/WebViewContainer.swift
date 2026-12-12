@@ -442,10 +442,9 @@ final class WebViewManager: NSObject, ObservableObject {
            let arr = String(data: data, encoding: .utf8) {
             wv.evaluateJavaScript("window.__nvirya && window.__nvirya.hideSelectors(\(arr));")
         }
-        if !prof.customCSS.isEmpty {
-            // NOTE: JSONSerialization.data(withJSONObject:) on a bare String raises an
-            // Objective-C NSInvalidArgumentException (not catchable by try?) => app crash.
-            let str = nvJSStringLiteral(prof.customCSS)
+        if !prof.customCSS.isEmpty,
+           let data = try? JSONSerialization.data(withJSONObject: prof.customCSS),
+           let str = String(data: data, encoding: .utf8) {
             wv.evaluateJavaScript("window.__nvirya && window.__nvirya.injectCSS(\(str), '__nvirya_site_css');")
         }
         if !prof.customJS.isEmpty {
@@ -461,21 +460,6 @@ final class WebViewManager: NSObject, ObservableObject {
             wv.evaluateJavaScript("window.__nvirya && window.__nvirya.configure(\(cfgStr));")
         }
     }
-}
-
-// MARK: - Safe JS String Literal
-
-/// Encodes a Swift string as a quoted JavaScript string literal.
-/// Wraps the value in an array first, because `JSONSerialization` raises an uncatchable
-/// Objective-C exception when the top-level object is a bare `String`.
-func nvJSStringLiteral(_ value: String) -> String {
-    guard JSONSerialization.isValidJSONObject([value]),
-          let data = try? JSONSerialization.data(withJSONObject: [value]),
-          let wrapped = String(data: data, encoding: .utf8),
-          wrapped.count >= 2 else {
-        return "\"\""
-    }
-    return String(wrapped.dropFirst().dropLast())
 }
 
 // MARK: - Weak Script Message Proxy

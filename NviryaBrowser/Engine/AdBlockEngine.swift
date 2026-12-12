@@ -104,9 +104,7 @@ final class AdBlockEngine: ObservableObject {
             }
         }
 
-        guard !rules.isEmpty,
-              JSONSerialization.isValidJSONObject(rules),
-              let jsonData = try? JSONSerialization.data(withJSONObject: rules),
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: rules),
               let jsonString = String(data: jsonData, encoding: .utf8) else {
             return
         }

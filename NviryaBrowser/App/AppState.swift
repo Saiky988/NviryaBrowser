@@ -29,27 +29,131 @@ final class AppState: ObservableObject {
     @Published var settings: BrowserSettings = BrowserSettings()
     @Published var homeBackgroundImage: UIImage?
 
-    // UI Presentation State
-    @Published var showTabSwitcher: Bool = false
-    @Published var showAddressOverlay: Bool = false
+    // Unified Modal Routing (prevents SwiftUI deep generic nesting stack overflow on iOS 18)
+    enum ActiveCover: String, Identifiable {
+        case tabSwitcher
+        case addressOverlay
+        var id: String { rawValue }
+    }
+
+    enum ActiveSheet: Identifiable, Equatable {
+        case adBlock
+        case devTools
+        case reader
+        case downloads
+        case bookmarks
+        case settings
+        case commandPalette
+        case websiteInspector
+        case clipboardHelper
+        case siteNotes
+        case siteProfiles
+        case userscripts
+        case mediaPanel
+        case qrGenerator(String)
+        case imageViewer(URL)
+        case quickTranslate(String)
+
+        var id: String {
+            switch self {
+            case .adBlock: return "adBlock"
+            case .devTools: return "devTools"
+            case .reader: return "reader"
+            case .downloads: return "downloads"
+            case .bookmarks: return "bookmarks"
+            case .settings: return "settings"
+            case .commandPalette: return "commandPalette"
+            case .websiteInspector: return "websiteInspector"
+            case .clipboardHelper: return "clipboardHelper"
+            case .siteNotes: return "siteNotes"
+            case .siteProfiles: return "siteProfiles"
+            case .userscripts: return "userscripts"
+            case .mediaPanel: return "mediaPanel"
+            case .qrGenerator(let s): return "qr:\(s)"
+            case .imageViewer(let u): return "img:\(u.absoluteString)"
+            case .quickTranslate(let t): return "tr:\(t)"
+            }
+        }
+    }
+
+    @Published var activeCover: ActiveCover? = nil
+    @Published var activeSheet: ActiveSheet? = nil
     @Published var addressBarTargetTabID: UUID? = nil
-    @Published var showAdBlockSheet: Bool = false
-    @Published var showDevToolsSheet: Bool = false
-    @Published var showReaderSheet: Bool = false
-    @Published var showDownloadsSheet: Bool = false
-    @Published var showBookmarksSheet: Bool = false
-    @Published var showSettingsSheet: Bool = false
-    @Published var showCommandPalette: Bool = false
-    @Published var showWebsiteInspector: Bool = false
-    @Published var showClipboardHelper: Bool = false
-    @Published var showSiteNotesSheet: Bool = false
-    @Published var showSiteProfilesSheet: Bool = false
-    @Published var showUserscriptsSheet: Bool = false
-    @Published var showMediaPanelSheet: Bool = false
-    @Published var showImageViewerURL: URL?
-    @Published var showQRGeneratorURL: String?
-    @Published var showTranslateText: String?
     @Published var toastMessage: String?
+
+    // Convenience accessors mapped to unified activeCover / activeSheet
+    var showTabSwitcher: Bool {
+        get { activeCover == .tabSwitcher }
+        set { activeCover = newValue ? .tabSwitcher : (activeCover == .tabSwitcher ? nil : activeCover) }
+    }
+    var showAddressOverlay: Bool {
+        get { activeCover == .addressOverlay }
+        set { activeCover = newValue ? .addressOverlay : (activeCover == .addressOverlay ? nil : activeCover) }
+    }
+    var showAdBlockSheet: Bool {
+        get { activeSheet == .adBlock }
+        set { if newValue { activeSheet = .adBlock } else if activeSheet == .adBlock { activeSheet = nil } }
+    }
+    var showDevToolsSheet: Bool {
+        get { activeSheet == .devTools }
+        set { if newValue { activeSheet = .devTools } else if activeSheet == .devTools { activeSheet = nil } }
+    }
+    var showReaderSheet: Bool {
+        get { activeSheet == .reader }
+        set { if newValue { activeSheet = .reader } else if activeSheet == .reader { activeSheet = nil } }
+    }
+    var showDownloadsSheet: Bool {
+        get { activeSheet == .downloads }
+        set { if newValue { activeSheet = .downloads } else if activeSheet == .downloads { activeSheet = nil } }
+    }
+    var showBookmarksSheet: Bool {
+        get { activeSheet == .bookmarks }
+        set { if newValue { activeSheet = .bookmarks } else if activeSheet == .bookmarks { activeSheet = nil } }
+    }
+    var showSettingsSheet: Bool {
+        get { activeSheet == .settings }
+        set { if newValue { activeSheet = .settings } else if activeSheet == .settings { activeSheet = nil } }
+    }
+    var showCommandPalette: Bool {
+        get { activeSheet == .commandPalette }
+        set { if newValue { activeSheet = .commandPalette } else if activeSheet == .commandPalette { activeSheet = nil } }
+    }
+    var showWebsiteInspector: Bool {
+        get { activeSheet == .websiteInspector }
+        set { if newValue { activeSheet = .websiteInspector } else if activeSheet == .websiteInspector { activeSheet = nil } }
+    }
+    var showClipboardHelper: Bool {
+        get { activeSheet == .clipboardHelper }
+        set { if newValue { activeSheet = .clipboardHelper } else if activeSheet == .clipboardHelper { activeSheet = nil } }
+    }
+    var showSiteNotesSheet: Bool {
+        get { activeSheet == .siteNotes }
+        set { if newValue { activeSheet = .siteNotes } else if activeSheet == .siteNotes { activeSheet = nil } }
+    }
+    var showSiteProfilesSheet: Bool {
+        get { activeSheet == .siteProfiles }
+        set { if newValue { activeSheet = .siteProfiles } else if activeSheet == .siteProfiles { activeSheet = nil } }
+    }
+    var showUserscriptsSheet: Bool {
+        get { activeSheet == .userscripts }
+        set { if newValue { activeSheet = .userscripts } else if activeSheet == .userscripts { activeSheet = nil } }
+    }
+    var showMediaPanelSheet: Bool {
+        get { activeSheet == .mediaPanel }
+        set { if newValue { activeSheet = .mediaPanel } else if activeSheet == .mediaPanel { activeSheet = nil } }
+    }
+    var showQRGeneratorURL: String? {
+        get { if case .qrGenerator(let s) = activeSheet { return s }; return nil }
+        set { activeSheet = newValue.map { .qrGenerator($0) } }
+    }
+    var showImageViewerURL: URL? {
+        get { if case .imageViewer(let u) = activeSheet { return u }; return nil }
+        set { activeSheet = newValue.map { .imageViewer($0) } }
+    }
+    var showTranslateText: String? {
+        get { if case .quickTranslate(let t) = activeSheet { return t }; return nil }
+        set { activeSheet = newValue.map { .quickTranslate($0) } }
+    }
 
     // Subsystems
     let adBlock = AdBlockEngine()
@@ -58,11 +162,8 @@ final class AppState: ObservableObject {
 
     private let storageKey = "com.nvirya.browser.state.v1"
 
-    /// - Parameter safeMode: true after repeated launches that never reached a stable UI.
-    ///   Tabs are NOT restored (a restored page is the usual trigger of a crash loop),
-    ///   but bookmarks, history, settings and downloads are kept.
-    init(safeMode: Bool = false) {
-        loadState(restoreTabs: !safeMode)
+    init() {
+        loadState()
         if tabs.isEmpty {
             let initial = BrowserTab(groupID: tabGroups.first?.id)
             tabs = [initial]
@@ -71,7 +172,6 @@ final class AppState: ObservableObject {
             activeTabID = tabs.first?.id
         }
         selectedGroupID = tabGroups.first?.id
-        if safeMode { saveState() }   // overwrite the persisted tabs that were skipped
         HapticsManager.shared.isEnabled = settings.hapticsEnabled
         loadHomeBackground()
         Task {
@@ -466,15 +566,13 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func loadState(restoreTabs: Bool = true) {
+    private func loadState() {
         guard let data = UserDefaults.standard.data(forKey: storageKey),
               let snap = try? JSONDecoder().decode(PersistedSnapshot.self, from: data) else {
             return
         }
-        if restoreTabs {
-            tabs = snap.tabs
-            activeTabID = snap.activeTabID
-        }
+        tabs = snap.tabs
+        activeTabID = snap.activeTabID
         tabGroups = snap.tabGroups.isEmpty ? TabGroup.defaults : snap.tabGroups
         bookmarks = snap.bookmarks
         history = snap.history
@@ -487,36 +585,5 @@ final class AppState: ObservableObject {
         clipboardHistory = snap.clipboardHistory
         settings = snap.settings
         adBlock.customRules = snap.customRules
-    }
-}
-
-
-// MARK: - Launch Crash-Loop Guard
-
-/// Counts launches that never reached a stable UI. After two in a row the next launch runs
-/// in "safe mode" (tabs are not restored) so a bad persisted page/profile can never lock
-/// the user out of the app again.
-enum LaunchGuard {
-    private static let attemptsKey = "com.nvirya.browser.unstableLaunches.v1"
-
-    /// Evaluated exactly once per process.
-    static let isSafeModeThisLaunch: Bool = {
-        let defaults = UserDefaults.standard
-        let previousUnstable = defaults.integer(forKey: attemptsKey)
-        if previousUnstable >= 2 {
-            defaults.set(1, forKey: attemptsKey)   // this safe-mode launch is unstable until proven otherwise
-            defaults.synchronize()
-            return true
-        }
-        defaults.set(previousUnstable + 1, forKey: attemptsKey)
-        defaults.synchronize()
-        return false
-    }()
-
-    /// Call once the UI has been up long enough (or the app went to background normally).
-    static func markStable() {
-        let defaults = UserDefaults.standard
-        defaults.set(0, forKey: attemptsKey)
-        defaults.synchronize()
     }
 }
