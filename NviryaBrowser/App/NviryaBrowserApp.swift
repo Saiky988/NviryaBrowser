@@ -10,10 +10,21 @@ final class NviryaAppDelegate: NSObject, UIApplicationDelegate {
 @main
 struct NviryaBrowserApp: App {
     @UIApplicationDelegateAdaptor(NviryaAppDelegate.self) var appDelegate
-    @StateObject private var appState = AppState()
-    @StateObject private var webManager = WebViewManager()
+    @StateObject private var appState: AppState
+    @StateObject private var webManager: WebViewManager
     @Environment(\.scenePhase) private var scenePhase
     @State private var showSplash: Bool = true
+
+    init() {
+        let safeMode = LaunchGuard.isSafeModeThisLaunch
+        let state = AppState(safeMode: safeMode)
+        let web = WebViewManager()
+        // Link BEFORE the first render: a restored tab creates its WKWebView during the first
+        // SwiftUI pass, i.e. before .onAppear, and needs appState for ad-block scripts/rules.
+        web.appState = state
+        _appState = StateObject(wrappedValue: state)
+        _webManager = StateObject(wrappedValue: web)
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -41,12 +52,20 @@ struct NviryaBrowserApp: App {
                         showSplash = false
                     }
                 }
+                if LaunchGuard.isSafeModeThisLaunch {
+                    appState.showToast("Safe mode: tabs were reset after repeated crashes")
+                }
+                // Reached a stable UI: this launch did not crash.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) {
+                    LaunchGuard.markStable()
+                }
             }
             .onOpenURL { url in
                 handleIncomingURL(url)
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .background {
+                    LaunchGuard.markStable()
                     appState.saveState()
                     if appState.settings.lockPrivateTabsWithFaceID {
                         appState.privacy.lockPrivateBrowsing()

@@ -58,8 +58,11 @@ final class AppState: ObservableObject {
 
     private let storageKey = "com.nvirya.browser.state.v1"
 
-    init() {
-        loadState()
+    /// - Parameter safeMode: true after repeated launches that never reached a stable UI.
+    ///   Tabs are NOT restored (a restored page is the usual trigger of a crash loop),
+    ///   but bookmarks, history, settings and downloads are kept.
+    init(safeMode: Bool = false) {
+        loadState(restoreTabs: !safeMode)
         if tabs.isEmpty {
             let initial = BrowserTab(groupID: tabGroups.first?.id)
             tabs = [initial]
@@ -68,6 +71,7 @@ final class AppState: ObservableObject {
             activeTabID = tabs.first?.id
         }
         selectedGroupID = tabGroups.first?.id
+        if safeMode { saveState() }   // overwrite the persisted tabs that were skipped
         HapticsManager.shared.isEnabled = settings.hapticsEnabled
         loadHomeBackground()
         Task {
@@ -462,13 +466,15 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func loadState() {
+    private func loadState(restoreTabs: Bool = true) {
         guard let data = UserDefaults.standard.data(forKey: storageKey),
               let snap = try? JSONDecoder().decode(PersistedSnapshot.self, from: data) else {
             return
         }
-        tabs = snap.tabs
-        activeTabID = snap.activeTabID
+        if restoreTabs {
+            tabs = snap.tabs
+            activeTabID = snap.activeTabID
+        }
         tabGroups = snap.tabGroups.isEmpty ? TabGroup.defaults : snap.tabGroups
         bookmarks = snap.bookmarks
         history = snap.history
@@ -481,5 +487,36 @@ final class AppState: ObservableObject {
         clipboardHistory = snap.clipboardHistory
         settings = snap.settings
         adBlock.customRules = snap.customRules
+    }
+}
+
+
+// MARK: - Launch Crash-Loop Guard
+
+/// Counts launches that never reached a stable UI. After two in a row the next launch runs
+/// in "safe mode" (tabs are not restored) so a bad persisted page/profile can never lock
+/// the user out of the app again.
+enum LaunchGuard {
+    private static let attemptsKey = "com.nvirya.browser.unstableLaunches.v1"
+
+    /// Evaluated exactly once per process.
+    static let isSafeModeThisLaunch: Bool = {
+        let defaults = UserDefaults.standard
+        let previousUnstable = defaults.integer(forKey: attemptsKey)
+        if previousUnstable >= 2 {
+            defaults.set(1, forKey: attemptsKey)   // this safe-mode launch is unstable until proven otherwise
+            defaults.synchronize()
+            return true
+        }
+        defaults.set(previousUnstable + 1, forKey: attemptsKey)
+        defaults.synchronize()
+        return false
+    }()
+
+    /// Call once the UI has been up long enough (or the app went to background normally).
+    static func markStable() {
+        let defaults = UserDefaults.standard
+        defaults.set(0, forKey: attemptsKey)
+        defaults.synchronize()
     }
 }

@@ -396,10 +396,8 @@ struct DevToolsSheetView: View {
                         prof.customCSS = customCSSInput
                         appState.upsertProfile(prof)
                     }
-                    if let data = try? JSONSerialization.data(withJSONObject: customCSSInput),
-                       let escaped = String(data: data, encoding: .utf8) {
-                        Task { _ = await webManager.executeJS("window.__nvirya && window.__nvirya.injectCSS(\(escaped), '__nvirya_site_css');") }
-                    }
+                    let escaped = nvJSStringLiteral(customCSSInput)
+                    Task { _ = await webManager.executeJS("window.__nvirya && window.__nvirya.injectCSS(\(escaped), '__nvirya_site_css');") }
                     appState.showToast("Custom CSS applied")
                 }
             }

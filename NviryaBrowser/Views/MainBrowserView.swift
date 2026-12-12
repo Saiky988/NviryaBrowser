@@ -975,13 +975,13 @@ struct MainBrowserView: View {
 }
 
 struct IdentifiableString: Identifiable {
-    let id = UUID()
     let value: String
+    var id: String { value }
 }
 
 struct IdentifiableURL: Identifiable {
-    let id = UUID()
     let url: URL
+    var id: String { url.absoluteString }
 }
 
 struct ActivityShareSheet: UIViewControllerRepresentable {
