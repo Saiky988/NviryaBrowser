@@ -303,6 +303,22 @@ struct MainBrowserView: View {
             .padding(.horizontal, 12)
             .frame(height: 42)
             .nvGlassCapsule()
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 28)
+                    .onEnded { val in
+                        guard abs(val.translation.width) > abs(val.translation.height) * 1.4 else { return }
+                        let list = appState.visibleTabs
+                        guard list.count > 1,
+                              let currIdx = list.firstIndex(where: { $0.id == appState.activeTabID }) else { return }
+                        if val.translation.width < -32, currIdx + 1 < list.count {
+                            withAnimation(NVSpring.bouncy) { appState.activeTabID = list[currIdx + 1].id }
+                            HapticsManager.shared.select()
+                        } else if val.translation.width > 32, currIdx - 1 >= 0 {
+                            withAnimation(NVSpring.bouncy) { appState.activeTabID = list[currIdx - 1].id }
+                            HapticsManager.shared.select()
+                        }
+                    }
+            )
 
             // Right Compact Actions Pill: Tabs + Menu
             HStack(spacing: 2) {
@@ -508,13 +524,17 @@ struct MainBrowserView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 22) {
-                    // Clean Editorial Brand Header
-                    HStack(alignment: .center) {
-                        VStack(alignment: .leading, spacing: 3) {
+                    // Peak Editorial Brand Header with Nvirya Emblem
+                    HStack(alignment: .center, spacing: 12) {
+                        Image("LaunchLogo")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 40, height: 40)
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(tab.isPrivate ? "Private" : "Nvirya")
-                                .font(.system(size: 32, weight: .bold, design: .rounded))
+                                .font(.system(size: 28, weight: .bold, design: .rounded))
                             Text(tab.isPrivate ? "Non-persistent session" : "Native iOS Browser")
-                                .font(.footnote)
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
