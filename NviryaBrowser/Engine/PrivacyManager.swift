@@ -7,7 +7,7 @@ final class PrivacyManager: ObservableObject {
     @Published var isPrivateBrowsingUnlocked: Bool = false
     @Published var lastDoHLookupResult: String = ""
 
-    // MARK: - Face ID / Touch ID Lock for Private Tabs (#75)
+    // MARK: - Face ID / Touch ID Lock for Private Tabs
 
     func authenticatePrivateBrowsing() async -> Bool {
         let context = LAContext()
@@ -33,7 +33,7 @@ final class PrivacyManager: ObservableObject {
         isPrivateBrowsingUnlocked = false
     }
 
-    // MARK: - Clear Browsing Data (#67, #68)
+    // MARK: - Clear Browsing Data
 
     func clearAllWebsiteData() async {
         let store = WKWebsiteDataStore.default()
@@ -65,12 +65,25 @@ final class PrivacyManager: ObservableObject {
         await WKWebsiteDataStore.default().httpCookieStore.deleteCookie(cookie)
     }
 
-    // MARK: - DNS over HTTPS (DoH) Resolver Lookup (#70, #122)
+    // MARK: - DNS over HTTPS (DoH) Resolver — Supports BOTH JSON and RFC 8484 Wire Format (Quad9 & AdGuard!)
 
     func resolveDomainViaDoH(domain: String, provider: DoHProvider) async -> [String] {
         let cleanDomain = domain.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanDomain.isEmpty else { return [] }
-        let base = provider == .system ? "https://cloudflare-dns.com/dns-query" : provider.endpointURL
+
+        // Quad9 & AdGuard DNS require RFC 8484 binary DNS wire format (application/dns-message)
+        if provider == .quad9 || provider == .adguard {
+            let ips = await resolveViaRFC8484WireFormat(domain: cleanDomain, endpoint: provider.endpointURL)
+            if !ips.isEmpty {
+                lastDoHLookupResult = ips.joined(separator: ", ")
+                return ips
+            }
+        }
+
+        // JSON DoH (Cloudflare, Google, or fallback)
+        let base = (provider == .system || provider == .quad9 || provider == .adguard)
+            ? "https://cloudflare-dns.com/dns-query"
+            : provider.endpointURL
         guard var comps = URLComponents(string: base) else { return [] }
         comps.queryItems = [
             URLQueryItem(name: "name", value: cleanDomain),
@@ -93,5 +106,84 @@ final class PrivacyManager: ObservableObject {
             lastDoHLookupResult = "Lookup unavailable"
         }
         return []
+    }
+
+    private func resolveViaRFC8484WireFormat(domain: String, endpoint: String) async -> [String] {
+        guard let url = URL(string: endpoint),
+              let queryPacket = buildDNSAQueryPacket(domain: domain) else { return [] }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.httpBody = queryPacket
+        req.setValue("application/dns-message", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/dns-message", forHTTPHeaderField: "Accept")
+        req.timeoutInterval = 8
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return [] }
+            return parseDNSAResponsePacket(data)
+        } catch {
+            return []
+        }
+    }
+
+    private func buildDNSAQueryPacket(domain: String) -> Data? {
+        var data = Data()
+        // Header: ID (0x1234), Flags (0x0100 standard query RD=1), QDCOUNT=1, AN=0, NS=0, AR=0
+        data.append(contentsOf: [0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+        for label in domain.split(separator: ".") {
+            let bytes = Array(label.utf8)
+            guard !bytes.isEmpty, bytes.count <= 63 else { return nil }
+            data.append(UInt8(bytes.count))
+            data.append(contentsOf: bytes)
+        }
+        data.append(0x00) // Root terminator
+        data.append(contentsOf: [0x00, 0x01]) // QTYPE = A (1)
+        data.append(contentsOf: [0x00, 0x01]) // QCLASS = IN (1)
+        return data
+    }
+
+    private func parseDNSAResponsePacket(_ data: Data) -> [String] {
+        let bytes = [UInt8](data)
+        guard bytes.count >= 12 else { return [] }
+        let qdCount = Int(bytes[4]) << 8 | Int(bytes[5])
+        let anCount = Int(bytes[6]) << 8 | Int(bytes[7])
+        var idx = 12
+
+        // Skip Question section
+        for _ in 0..<qdCount {
+            while idx < bytes.count {
+                let len = Int(bytes[idx])
+                if len == 0 { idx += 1; break }
+                if (len & 0xC0) == 0xC0 { idx += 2; break }
+                idx += 1 + len
+            }
+            idx += 4 // QTYPE + QCLASS
+        }
+
+        // Parse Answer section for Type A (IPv4)
+        var results: [String] = []
+        for _ in 0..<anCount {
+            guard idx < bytes.count else { break }
+            if (bytes[idx] & 0xC0) == 0xC0 {
+                idx += 2
+            } else {
+                while idx < bytes.count {
+                    let len = Int(bytes[idx])
+                    if len == 0 { idx += 1; break }
+                    idx += 1 + len
+                }
+            }
+            guard idx + 10 <= bytes.count else { break }
+            let rType = Int(bytes[idx]) << 8 | Int(bytes[idx + 1])
+            let rdLength = Int(bytes[idx + 8]) << 8 | Int(bytes[idx + 9])
+            idx += 10
+            guard idx + rdLength <= bytes.count else { break }
+            if rType == 1 && rdLength == 4 {
+                results.append("\(bytes[idx]).\(bytes[idx + 1]).\(bytes[idx + 2]).\(bytes[idx + 3])")
+            }
+            idx += rdLength
+        }
+        return results
     }
 }

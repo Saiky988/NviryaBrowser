@@ -12,6 +12,10 @@ struct AddressBarOverlayView: View {
     @State private var suggestions: [String] = []
     @State private var showQRScanner: Bool = false
 
+    private func t(_ key: String) -> String {
+        L10n.t(key, lang: appState.settings.language)
+    }
+
     private var targetTab: BrowserTab? {
         let id = appState.addressBarTargetTabID ?? appState.activeTabID
         return appState.tabs.first(where: { $0.id == id })
@@ -45,7 +49,7 @@ struct AddressBarOverlayView: View {
 
                         SelectAllAddressField(
                             text: $queryText,
-                            placeholder: "Search or enter website",
+                            placeholder: t("search_placeholder"),
                             onSubmit: { submit(queryText) }
                         )
                         .frame(height: 24)
@@ -66,7 +70,7 @@ struct AddressBarOverlayView: View {
                     .padding(.vertical, 10)
                     .nvGlassCapsule(interactive: false)
 
-                    Button("Cancel") {
+                    Button(t("cancel")) {
                         dismiss()
                     }
                     .font(.subheadline.weight(.medium))
@@ -77,20 +81,20 @@ struct AddressBarOverlayView: View {
                 // Large Easy-to-Tap Quick Actions Strip (Scan QR, Paste & Go, Copy URL, Page QR)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        actionChip(title: "Scan QR", icon: "qrcode.viewfinder", tint: appState.settings.accent.color) {
+                        actionChip(title: t("scan_qr"), icon: "qrcode.viewfinder", tint: appState.settings.accent.color) {
                             showQRScanner = true
                         }
                         if let paste = UIPasteboard.general.string, !paste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            actionChip(title: "Paste & Go", icon: "doc.on.clipboard") {
+                            actionChip(title: t("paste_go"), icon: "doc.on.clipboard") {
                                 submit(paste)
                             }
                         }
                         if let currentURL = targetTab?.urlString, !currentURL.isEmpty {
-                            actionChip(title: "Copy URL", icon: "link") {
+                            actionChip(title: t("copy_url"), icon: "link") {
                                 appState.copyToClipboard(currentURL, sourceHost: targetTab?.host ?? "")
                                 appState.showToast("URL copied")
                             }
-                            actionChip(title: "QR Code", icon: "qrcode") {
+                            actionChip(title: t("qr_code"), icon: "qrcode") {
                                 dismiss()
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                                     appState.showQRGeneratorURL = currentURL
@@ -129,10 +133,10 @@ struct AddressBarOverlayView: View {
                     .padding(.bottom, 8)
                 }
 
-                // Rich Results List (Favorites + Live Suggestions + Bookmarks + History — No empty white void!)
+                // Rich Results List with Real Website Favicons
                 List {
                     if !suggestions.isEmpty {
-                        Section("Suggestions") {
+                        Section(t("search_suggestions")) {
                             ForEach(suggestions, id: \.self) { sug in
                                 Button { submit(sug) } label: {
                                     HStack(spacing: 10) {
@@ -153,7 +157,7 @@ struct AddressBarOverlayView: View {
                     }
 
                     if queryText.trimmingCharacters(in: .whitespaces).isEmpty || suggestions.isEmpty {
-                        Section("Quick Sites") {
+                        Section(t("favorites")) {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 12) {
                                     ForEach(appState.shortcuts) { sc in
@@ -161,35 +165,42 @@ struct AddressBarOverlayView: View {
                                             submit(sc.urlString)
                                         } label: {
                                             VStack(spacing: 5) {
-                                                Image(systemName: sc.systemImage)
-                                                    .font(.body)
-                                                    .foregroundStyle(appState.settings.accent.color)
-                                                    .frame(width: 44, height: 44)
-                                                    .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                                WebsiteFaviconView(
+                                                    urlString: sc.urlString,
+                                                    fallbackSymbol: sc.systemImage,
+                                                    size: 28,
+                                                    tint: appState.settings.accent.color
+                                                )
+                                                .frame(width: 46, height: 46)
+                                                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                                 Text(sc.title)
-                                                    .font(.caption2)
+                                                    .font(.caption2.weight(.medium))
                                                     .foregroundStyle(.primary)
                                                     .lineLimit(1)
                                             }
-                                            .frame(width: 56)
+                                            .frame(width: 58)
                                         }
                                         .buttonStyle(NVSpringButtonStyle())
                                     }
                                 }
-                                .padding(.vertical, 4)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
                             }
-                            .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                         }
                     }
 
                     if !matchingBookmarks.isEmpty {
-                        Section("Bookmarks") {
+                        Section(t("bookmarks")) {
                             ForEach(matchingBookmarks) { bm in
                                 Button { submit(bm.urlString) } label: {
                                     HStack(spacing: 10) {
-                                        Image(systemName: "bookmark.fill")
-                                            .font(.caption)
-                                            .foregroundStyle(appState.settings.accent.color)
+                                        WebsiteFaviconView(
+                                            urlString: bm.urlString,
+                                            fallbackSymbol: "bookmark.fill",
+                                            size: 22,
+                                            tint: appState.settings.accent.color
+                                        )
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(bm.title).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
                                             Text(bm.urlString).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
@@ -201,13 +212,16 @@ struct AddressBarOverlayView: View {
                     }
 
                     if !matchingHistory.isEmpty {
-                        Section("Recent") {
+                        Section(t("recently_visited")) {
                             ForEach(matchingHistory) { item in
                                 Button { submit(item.urlString) } label: {
                                     HStack(spacing: 10) {
-                                        Image(systemName: "clock")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
+                                        WebsiteFaviconView(
+                                            urlString: item.urlString,
+                                            fallbackSymbol: "clock",
+                                            size: 22,
+                                            tint: .secondary
+                                        )
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(item.title).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
                                             Text(item.urlString).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
@@ -358,11 +372,11 @@ struct QRCodeGeneratorSheet: View {
                 }
             }
             .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle("Page QR Code")
+            .navigationTitle(L10n.t("qr_code", lang: appState.settings.language))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }.fontWeight(.semibold)
+                    Button(L10n.t("done", lang: appState.settings.language)) { dismiss() }.fontWeight(.semibold)
                 }
             }
             .sheet(isPresented: $showShare) {

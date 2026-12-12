@@ -98,7 +98,10 @@ final class WebViewManager: NSObject, ObservableObject {
         wv.scrollView.delegate = self
         wv.isOpaque = false
         wv.backgroundColor = .systemBackground
-        if let ua = tab.devicePreset.userAgent {
+        if appState?.settings.isDesktopWindowMode == true {
+            wv.customUserAgent = DevicePreset.macSafari.userAgent
+            wv.pageZoom = appState?.settings.desktopPageZoom ?? 0.72
+        } else if let ua = tab.devicePreset.userAgent {
             wv.customUserAgent = ua
         }
 
@@ -183,6 +186,17 @@ final class WebViewManager: NSObject, ObservableObject {
         HapticsManager.shared.tap()
     }
     func stopLoading() { activeWebView()?.stopLoading() }
+
+    func applyDesktopViewportScale(enabled: Bool, zoom: Double) {
+        for (_, wv) in webViews {
+            wv.customUserAgent = enabled ? DevicePreset.macSafari.userAgent : nil
+            wv.pageZoom = enabled ? zoom : 1.0
+            if enabled {
+                wv.evaluateJavaScript("var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';document.head&&document.head.appendChild(m);}m.content='width=1280, initial-scale=1.0';")
+            }
+            wv.reload()
+        }
+    }
 
     func applyDevicePreset(_ preset: DevicePreset, for tabID: UUID) {
         guard let appState, let idx = appState.tabs.firstIndex(where: { $0.id == tabID }) else { return }
@@ -540,7 +554,7 @@ extension WebViewManager: WKNavigationDelegate {
         if let tab = appState?.tabs.first(where: { webViews[$0.id] === webView }) {
             let prof = appState?.profile(forDomain: navigationAction.request.url?.host ?? "")
             preferences.allowsContentJavaScript = tab.isJavaScriptEnabled && (prof?.javaScriptEnabled ?? true)
-            preferences.preferredContentMode = tab.devicePreset.isDesktop ? .desktop : .mobile
+            preferences.preferredContentMode = (appState?.settings.isDesktopWindowMode == true || tab.devicePreset.isDesktop) ? .desktop : .mobile
         }
 
         guard let url = navigationAction.request.url else {

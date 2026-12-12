@@ -9,6 +9,10 @@ struct TabSwitcherView: View {
     @State private var showNewGroupAlert: Bool = false
     @State private var newGroupName: String = ""
 
+    private func t(_ key: String) -> String {
+        L10n.t(key, lang: appState.settings.language)
+    }
+
     private var filteredTabs: [BrowserTab] {
         let base = appState.visibleTabs
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -35,7 +39,7 @@ struct TabSwitcherView: View {
                             Image(systemName: "magnifyingglass")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
-                            TextField("Search open tabs", text: $searchQuery)
+                            TextField(t("search_open_tabs"), text: $searchQuery)
                                 .font(.subheadline)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
@@ -95,7 +99,7 @@ struct TabSwitcherView: View {
 
                         // Center Pill: Tab Count & Recently Closed Menu
                         HStack(spacing: 10) {
-                            Text("\(filteredTabs.count) \(appState.isPrivateMode ? "Private" : "Tabs")")
+                            Text("\(filteredTabs.count) \(appState.isPrivateMode ? t("private") : t("tabs"))")
                                 .font(.subheadline.weight(.semibold))
                             if !appState.recentlyClosedTabs.isEmpty {
                                 Menu {
@@ -125,7 +129,7 @@ struct TabSwitcherView: View {
                         Button {
                             dismiss()
                         } label: {
-                            Text("Done")
+                            Text(t("done"))
                                 .font(.subheadline.weight(.semibold))
                                 .padding(.horizontal, 18)
                                 .frame(height: 46)
@@ -151,7 +155,7 @@ struct TabSwitcherView: View {
                 }
                 newGroupName = ""
             }
-            Button("Cancel", role: .cancel) { newGroupName = "" }
+            Button(t("cancel"), role: .cancel) { newGroupName = "" }
         }
     }
 
@@ -170,7 +174,7 @@ struct TabSwitcherView: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "hand.raised.fill").font(.caption)
-                        Text("Private").font(.caption.weight(.semibold))
+                        Text(t("private")).font(.caption.weight(.semibold))
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
@@ -226,10 +230,19 @@ struct TabSwitcherView: View {
                             .scaledToFill()
                     } else {
                         VStack(spacing: 8) {
-                            Image(systemName: tab.isStartPage ? "safari" : "globe")
-                                .font(.title2)
-                                .foregroundStyle(.secondary)
-                            Text(tab.host.isEmpty ? "Start Page" : tab.host)
+                            if tab.isStartPage {
+                                Image(systemName: "safari")
+                                    .font(.title2)
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                WebsiteFaviconView(
+                                    urlString: tab.urlString,
+                                    fallbackSymbol: "globe",
+                                    size: 30,
+                                    tint: appState.settings.accent.color
+                                )
+                            }
+                            Text(tab.host.isEmpty ? t("start_page") : tab.host)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -255,12 +268,19 @@ struct TabSwitcherView: View {
                 .padding(8)
             }
 
-            // Crisp Footer Title Row
-            HStack(spacing: 5) {
+            // Crisp Footer Title Row with Favicon
+            HStack(spacing: 6) {
                 if tab.isPinned {
                     Image(systemName: "pin.fill")
                         .font(.caption2)
                         .foregroundStyle(appState.settings.accent.color)
+                } else if !tab.isStartPage {
+                    WebsiteFaviconView(
+                        urlString: tab.urlString,
+                        fallbackSymbol: "globe",
+                        size: 14,
+                        tint: .secondary
+                    )
                 }
                 Text(tab.title)
                     .font(.caption.weight(.semibold))
@@ -291,7 +311,7 @@ struct TabSwitcherView: View {
             Button("Duplicate Tab", systemImage: "plus.square.on.square") {
                 appState.duplicateTab(id: tab.id)
             }
-            Button("Open in Split View", systemImage: "rectangle.split.2x1") {
+            Button(t("split_view"), systemImage: "rectangle.split.2x1") {
                 appState.secondaryTabID = tab.id
                 appState.isSplitViewEnabled = true
                 dismiss()

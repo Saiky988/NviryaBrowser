@@ -273,3 +273,60 @@ struct NVDivider: View {
             .frame(height: 0.5)
     }
 }
+
+
+// MARK: - Real Website Favicon View (Google S2 Favicons API with SF Symbol Fallback)
+
+struct WebsiteFaviconView: View {
+    let urlString: String
+    var fallbackSymbol: String = "globe"
+    var size: CGFloat = 30
+    var tint: Color = .accentColor
+
+    private var faviconURL: URL? {
+        guard let host = URL(string: urlString)?.host, !host.isEmpty else { return nil }
+        return URL(string: "https://www.google.com/s2/favicons?sz=128&domain=\(host)")
+    }
+
+    var body: some View {
+        Group {
+            if let faviconURL {
+                AsyncImage(url: faviconURL) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: size, height: size)
+                            .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+                    default:
+                        Image(systemName: fallbackSymbol)
+                            .font(.system(size: size * 0.68, weight: .medium))
+                            .foregroundStyle(tint)
+                            .frame(width: size, height: size)
+                    }
+                }
+            } else {
+                Image(systemName: fallbackSymbol)
+                    .font(.system(size: size * 0.68, weight: .medium))
+                    .foregroundStyle(tint)
+                    .frame(width: size, height: size)
+            }
+        }
+    }
+}
+
+// MARK: - Apple-Style Colored Squircle Settings Icon Badge
+
+struct NVSettingsIcon: View {
+    let symbol: String
+    let color: Color
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 28, height: 28)
+            .background(color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+}

@@ -222,12 +222,14 @@ struct QuickShortcut: Identifiable, Codable, Equatable {
     var systemImage: String
 
     static let defaults: [QuickShortcut] = [
+        QuickShortcut(title: "Google", urlString: "https://www.google.com", systemImage: "magnifyingglass"),
+        QuickShortcut(title: "YouTube", urlString: "https://www.youtube.com", systemImage: "play.tv"),
         QuickShortcut(title: "GitHub", urlString: "https://github.com", systemImage: "chevron.left.forwardslash.chevron.right"),
-        QuickShortcut(title: "YouTube", urlString: "https://m.youtube.com", systemImage: "play.tv"),
         QuickShortcut(title: "Wikipedia", urlString: "https://en.wikipedia.org", systemImage: "book.closed"),
         QuickShortcut(title: "MDN Docs", urlString: "https://developer.mozilla.org", systemImage: "doc.text.magnifyingglass"),
         QuickShortcut(title: "Apple", urlString: "https://www.apple.com", systemImage: "laptopcomputer"),
-        QuickShortcut(title: "Reddit", urlString: "https://www.reddit.com", systemImage: "bubble.left.and.bubble.right")
+        QuickShortcut(title: "Reddit", urlString: "https://www.reddit.com", systemImage: "bubble.left.and.bubble.right"),
+        QuickShortcut(title: "X", urlString: "https://x.com", systemImage: "at")
     ]
 }
 
@@ -437,6 +439,8 @@ struct BrowserSettings: Codable, Equatable {
     var toolbarPosition: ToolbarPosition = .bottom
     var toolbarAutoHide: Bool = true
     var isDesktopWindowMode: Bool = false
+    var desktopPageZoom: Double = 0.72
+    var language: AppLanguage = .system
     var showFloatingActionButton: Bool = false
     var showDevToolsFloatingButton: Bool = false
     var devToolsAutoHide: Bool = true
@@ -465,6 +469,47 @@ struct BrowserSettings: Codable, Equatable {
 
     var toolbarItems: [ToolbarActionItem] = [.back, .forward, .adblock, .tabs, .commandPalette]
     var customHomeBackgroundFilename: String?
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        theme = try c.decodeIfPresent(ThemePreference.self, forKey: .theme) ?? .system
+        accent = try c.decodeIfPresent(AccentPreset.self, forKey: .accent) ?? .cyan
+        toolbarPosition = try c.decodeIfPresent(ToolbarPosition.self, forKey: .toolbarPosition) ?? .bottom
+        toolbarAutoHide = try c.decodeIfPresent(Bool.self, forKey: .toolbarAutoHide) ?? true
+        isDesktopWindowMode = try c.decodeIfPresent(Bool.self, forKey: .isDesktopWindowMode) ?? false
+        desktopPageZoom = try c.decodeIfPresent(Double.self, forKey: .desktopPageZoom) ?? 0.72
+        language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
+        showFloatingActionButton = try c.decodeIfPresent(Bool.self, forKey: .showFloatingActionButton) ?? false
+        showDevToolsFloatingButton = try c.decodeIfPresent(Bool.self, forKey: .showDevToolsFloatingButton) ?? false
+        devToolsAutoHide = try c.decodeIfPresent(Bool.self, forKey: .devToolsAutoHide) ?? true
+        hapticsEnabled = try c.decodeIfPresent(Bool.self, forKey: .hapticsEnabled) ?? true
+
+        searchEngine = try c.decodeIfPresent(SearchEngine.self, forKey: .searchEngine) ?? .google
+        customSearchTemplate = try c.decodeIfPresent(String.self, forKey: .customSearchTemplate) ?? "https://www.google.com/search?q={q}"
+        searchSuggestionsEnabled = try c.decodeIfPresent(Bool.self, forKey: .searchSuggestionsEnabled) ?? true
+
+        adBlockEnabled = try c.decodeIfPresent(Bool.self, forKey: .adBlockEnabled) ?? true
+        cosmeticFilteringEnabled = try c.decodeIfPresent(Bool.self, forKey: .cosmeticFilteringEnabled) ?? true
+        popupBlockerEnabled = try c.decodeIfPresent(Bool.self, forKey: .popupBlockerEnabled) ?? true
+        trackingParamRemovalEnabled = try c.decodeIfPresent(Bool.self, forKey: .trackingParamRemovalEnabled) ?? true
+        antiFingerprintEnabled = try c.decodeIfPresent(Bool.self, forKey: .antiFingerprintEnabled) ?? false
+        safeBrowsingEnabled = try c.decodeIfPresent(Bool.self, forKey: .safeBrowsingEnabled) ?? true
+        clipboardGuardEnabled = try c.decodeIfPresent(Bool.self, forKey: .clipboardGuardEnabled) ?? true
+        blockThirdPartyCookies = try c.decodeIfPresent(Bool.self, forKey: .blockThirdPartyCookies) ?? true
+
+        autoClearOnExit = try c.decodeIfPresent(Bool.self, forKey: .autoClearOnExit) ?? false
+        lockPrivateTabsWithFaceID = try c.decodeIfPresent(Bool.self, forKey: .lockPrivateTabsWithFaceID) ?? false
+        dohProvider = try c.decodeIfPresent(DoHProvider.self, forKey: .dohProvider) ?? .cloudflare
+
+        readerFontSize = try c.decodeIfPresent(Double.self, forKey: .readerFontSize) ?? 18
+        readerLineHeight = try c.decodeIfPresent(Double.self, forKey: .readerLineHeight) ?? 1.6
+        readerFontFamily = try c.decodeIfPresent(ReaderFontFamily.self, forKey: .readerFontFamily) ?? .system
+
+        toolbarItems = try c.decodeIfPresent([ToolbarActionItem].self, forKey: .toolbarItems) ?? [.back, .forward, .adblock, .tabs, .commandPalette]
+        customHomeBackgroundFilename = try c.decodeIfPresent(String.self, forKey: .customHomeBackgroundFilename)
+    }
 }
 
 enum DoHProvider: String, Codable, CaseIterable, Identifiable {
