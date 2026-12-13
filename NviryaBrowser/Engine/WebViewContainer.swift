@@ -436,9 +436,9 @@ final class WebViewManager: NSObject, ObservableObject {
     static func wrapUserscript(_ script: UserscriptItem) -> String {
         let escapedPattern = (try? String(data: JSONSerialization.data(withJSONObject: [script.matchPattern]), encoding: .utf8)) ?? "[\"*\"]"
         let escapedName = (try? String(data: JSONSerialization.data(withJSONObject: [script.name]), encoding: .utf8)) ?? "[\"Userscript\"]"
-        return """
+        return #"""
         (function() {
-            var __nvPatterns = (\(escapedPattern)[0] || '*').split(/[,\n]+/).map(function(s){ return s.trim(); }).filter(Boolean);
+            var __nvPatterns = (\#(escapedPattern)[0] || '*').split(/[,\n]+/).map(function(s){ return s.trim(); }).filter(Boolean);
             var __nvHref = String(location.href || '');
             var __nvHost = String(location.hostname || '').toLowerCase();
             function __nvMatchOne(pat) {
@@ -455,7 +455,7 @@ final class WebViewManager: NSObject, ObservableObject {
             var __nvMatched = __nvPatterns.length === 0 || __nvPatterns.some(__nvMatchOne);
             if (!__nvMatched) return;
 
-            var __nvScriptName = \(escapedName)[0] || 'Userscript';
+            var __nvScriptName = \#(escapedName)[0] || 'Userscript';
             var __nvPrefix = '__nv_gm_' + __nvScriptName.replace(/[^a-zA-Z0-9_]/g, '_') + '_';
             var unsafeWindow = window;
             function GM_addStyle(css) {
@@ -496,12 +496,12 @@ final class WebViewManager: NSObject, ObservableObject {
                 listValues: function() { return Promise.resolve(GM_listValues()); }
             };
             try {
-        \(script.code)
+        \#(script.code)
             } catch (__nvErr) {
                 console.error('[Nvirya Userscript: ' + __nvScriptName + ']', __nvErr);
             }
         })();
-        """
+        """#
     }
 
     func activeWebView() -> WKWebView? {

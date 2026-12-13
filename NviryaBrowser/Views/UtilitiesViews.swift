@@ -495,7 +495,7 @@ struct UserscriptManagerView: View {
             appState.userscripts[idx].runAtDocumentStart = atStart
         } else {
             appState.userscripts.append(
-                UserscriptItem(name: trimmedName, matchPattern: finalPattern, code: code, runAtDocumentStart: atStart, isEnabled: true)
+                UserscriptItem(name: trimmedName, matchPattern: finalPattern, code: code, isEnabled: true, runAtDocumentStart: atStart)
             )
         }
         appState.saveState()
@@ -578,7 +578,7 @@ struct UserscriptManagerView: View {
             }
         }
         let patternStr = matches.isEmpty ? "*://*/*" : matches.joined(separator: ", ")
-        return UserscriptItem(name: scriptName, matchPattern: patternStr, code: source, runAtDocumentStart: runAtStart, isEnabled: true)
+        return UserscriptItem(name: scriptName, matchPattern: patternStr, code: source, isEnabled: true, runAtDocumentStart: runAtStart)
     }
 }
 
