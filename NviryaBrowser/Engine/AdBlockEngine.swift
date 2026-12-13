@@ -287,7 +287,7 @@ final class AdBlockEngine: ObservableObject {
 
     func shouldBlockNavigationURL(_ url: URL, currentHost: String) -> Bool {
         let scheme = (url.scheme ?? "").lowercased()
-        if scheme == "about" || scheme == "javascript" { return true }
+        guard scheme == "http" || scheme == "https" else { return false }
         let host = (url.host ?? "").lowercased()
         let cur = currentHost.lowercased()
         guard !host.isEmpty, host != cur, !host.hasSuffix(".\(cur)"), !cur.hasSuffix(".\(host)") else { return false }

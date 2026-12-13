@@ -285,24 +285,7 @@ private struct SwipeableTabCardView: View {
     private func t(_ key: String) -> String { L10n.t(key, lang: appState.settings.language) }
 
     var body: some View {
-        ZStack(alignment: .trailing) {
-            // Red Swipe-to-Close Reveal Pill behind the card
-            if dragOffsetX < -10 {
-                HStack {
-                    Spacer()
-                    VStack(spacing: 4) {
-                        Image(systemName: "trash.fill")
-                            .font(.system(size: 18, weight: .bold))
-                        Text(t("close"))
-                            .font(.caption2.weight(.bold))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 16)
-                    .frame(maxHeight: .infinity)
-                    .background(Color.red.opacity(min(1.0, Double(-dragOffsetX) / 85.0)), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                }
-            }
-
+        ZStack {
             VStack(spacing: 0) {
                 // Preview Thumbnail with Floating Easy-Tap Close Pill
                 ZStack(alignment: .topTrailing) {

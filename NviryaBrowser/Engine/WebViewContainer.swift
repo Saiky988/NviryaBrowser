@@ -56,6 +56,7 @@ final class WebViewManager: NSObject, ObservableObject {
     @Published var currentReaderArticle: ReaderArticle?
 
     private var lastScrollOffsetY: CGFloat = 0
+    private var lastThemeSampleTime: TimeInterval = 0
     private var observations: [UUID: [NSKeyValueObservation]] = [:]
 
     private lazy var bridgeScriptSource: String = {
@@ -1359,6 +1360,14 @@ extension WebViewManager: WKScriptMessageHandler {
                 let detail = payload["detail"] as? String ?? "Privacy event"
                 self.appState?.adBlock.appendLog(host: host, target: detail, action: .blocked, reason: "Privacy Guard")
 
+            case "themeColorMaybeChanged":
+                let now = Date().timeIntervalSinceReferenceDate
+                if now - self.lastThemeSampleTime >= 0.25,
+                   let match = self.webViews.first(where: { $0.value.configuration.userContentController === userContentController }) {
+                    self.lastThemeSampleTime = now
+                    self.samplePageThemeColor(for: match.value, tabID: match.key)
+                }
+
             case "mediaPlaybackState":
                 let isPlaying = payload["playing"] as? Bool ?? false
                 let senderTabID = self.webViews.first(where: { $0.value.configuration.userContentController === userContentController })?.key ?? self.appState?.activeTabID
@@ -1406,9 +1415,11 @@ extension WebViewManager: WKNavigationDelegate {
             return (.cancel, preferences)
         }
 
-        // Ad/Tracker & Redirect Guard (Interactive Prompt from v12_0_0.js UX)
+        // Ad/Tracker & Redirect Guard (Main Frame HTTP/HTTPS Only — never false-triggers on subframe about:blank!)
         if let appState,
            appState.settings.adBlockEnabled,
+           navigationAction.targetFrame?.isMainFrame == true,
+           (scheme == "http" || scheme == "https"),
            let currentHost = webView.url?.host,
            !appState.tempAllowedRedirectHosts.contains(currentHost.lowercased()),
            navigationAction.navigationType != .linkActivated,
@@ -1554,6 +1565,23 @@ extension WebViewManager: UIScrollViewDelegate {
             withAnimation(NVSpring.smooth) { isToolbarHiddenByScroll = false }
         }
         lastScrollOffsetY = y
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { resampleActiveWebViewThemeIfNeeded() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        resampleActiveWebViewThemeIfNeeded()
+    }
+
+    private func resampleActiveWebViewThemeIfNeeded() {
+        let now = Date().timeIntervalSinceReferenceDate
+        guard now - lastThemeSampleTime >= 0.35,
+              let tabID = appState?.activeTabID,
+              let wv = webViews[tabID] else { return }
+        lastThemeSampleTime = now
+        samplePageThemeColor(for: wv, tabID: tabID)
     }
 }
 

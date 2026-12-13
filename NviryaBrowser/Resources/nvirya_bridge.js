@@ -493,4 +493,51 @@
   window.addEventListener('DOMContentLoaded', function() { setTimeout(scanHiddenAdNodes, 600); });
   window.addEventListener('load', function() { setTimeout(scanHiddenAdNodes, 1200); });
   setTimeout(scanHiddenAdNodes, 2500);
+
+  // --- 10. Realtime Theme & Safe-Zone Color Change Observer (Top Frame Only) ---
+  if (window === window.top) {
+    var __nvThemeTimer = 0;
+    function __nvNotifyThemeChange(delayMs) {
+      if (__nvThemeTimer) clearTimeout(__nvThemeTimer);
+      __nvThemeTimer = setTimeout(function() {
+        __nvThemeTimer = 0;
+        post('themeColorMaybeChanged', {});
+      }, delayMs || 180);
+    }
+    function __nvInstallThemeObserver() {
+      try {
+        var obs = new MutationObserver(function() { __nvNotifyThemeChange(160); });
+        if (document.documentElement) {
+          obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme', 'data-mode', 'theme'] });
+        }
+        if (document.body) {
+          obs.observe(document.body, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme', 'data-mode'] });
+        }
+        var head = document.head;
+        if (head) {
+          var metaObs = new MutationObserver(function(muts) {
+            for (var i = 0; i < muts.length; i++) {
+              var m = muts[i];
+              if (m.target && m.target.nodeName === 'META') { __nvNotifyThemeChange(120); return; }
+              if (m.addedNodes) {
+                for (var j = 0; j < m.addedNodes.length; j++) {
+                  if (m.addedNodes[j].nodeName === 'META') { __nvNotifyThemeChange(120); return; }
+                }
+              }
+            }
+          });
+          metaObs.observe(head, { childList: true, subtree: true, attributes: true, attributeFilter: ['content'] });
+        }
+      } catch (_) {}
+    }
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', __nvInstallThemeObserver, { once: true });
+    } else {
+      __nvInstallThemeObserver();
+    }
+    window.addEventListener('popstate', function() { __nvNotifyThemeChange(220); });
+    window.addEventListener('hashchange', function() { __nvNotifyThemeChange(220); });
+    document.addEventListener('click', function() { __nvNotifyThemeChange(280); }, true);
+  }
+
 })();
