@@ -18,7 +18,7 @@ struct SettingsView: View {
 
     private var appVersionDisplay: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "13"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "14"
         return "\(short) (\(build))"
     }
 

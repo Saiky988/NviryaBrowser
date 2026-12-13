@@ -295,14 +295,109 @@ struct DevToolsSheetView: View {
 
     private var storagePanel: some View {
         List {
-            Section("Cookies (\(cookies.count))") {
+            Section {
                 if cookies.isEmpty {
                     Text("No cookies found for this host.").font(.caption).foregroundStyle(.secondary)
                 } else {
+                    // Quick Bulk Actions: Copy Cookie Header, Copy JSON, Clear Host Cookies
+                    HStack(spacing: 8) {
+                        Button {
+                            let header = cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+                            appState.copyToClipboard(header, sourceHost: currentHost)
+                            HapticsManager.shared.success()
+                            appState.showToast("Copied \(cookies.count) cookies (Header)")
+                        } label: {
+                            Label("Copy Header", systemImage: "doc.on.doc")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+
+                        Button {
+                            let arr: [[String: Any]] = cookies.map { c in
+                                [
+                                    "name": c.name,
+                                    "value": c.value,
+                                    "domain": c.domain,
+                                    "path": c.path,
+                                    "secure": c.isSecure,
+                                    "httpOnly": c.isHTTPOnly
+                                ]
+                            }
+                            if let data = try? JSONSerialization.data(withJSONObject: arr, options: [.prettyPrinted]),
+                               let json = String(data: data, encoding: .utf8) {
+                                appState.copyToClipboard(json, sourceHost: currentHost)
+                                HapticsManager.shared.success()
+                                appState.showToast("Copied Cookies JSON")
+                            }
+                        } label: {
+                            Label("JSON", systemImage: "curlybraces")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .padding(.vertical, 2)
+
                     ForEach(cookies, id: \.self) { cookie in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(cookie.name).font(.caption.bold().monospaced())
-                            Text(cookie.value).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(2)
+                        HStack(alignment: .center, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 5) {
+                                    Text(cookie.name)
+                                        .font(.caption.bold().monospaced())
+                                    if cookie.isHTTPOnly {
+                                        Text("HttpOnly")
+                                            .font(.system(size: 9, weight: .semibold))
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 1)
+                                            .background(Color.orange.opacity(0.16), in: Capsule())
+                                            .foregroundStyle(.orange)
+                                    }
+                                    if cookie.isSecure {
+                                        Text("Secure")
+                                            .font(.system(size: 9, weight: .semibold))
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 1)
+                                            .background(Color.green.opacity(0.16), in: Capsule())
+                                            .foregroundStyle(.green)
+                                    }
+                                }
+                                Text(cookie.value)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                    .textSelection(.enabled)
+                            }
+                            Spacer(minLength: 4)
+                            Button {
+                                appState.copyToClipboard("\(cookie.name)=\(cookie.value)", sourceHost: currentHost)
+                                HapticsManager.shared.tap()
+                                appState.showToast("Copied \(cookie.name)")
+                            } label: {
+                                Image(systemName: "doc.on.doc")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(appState.settings.accent.color)
+                                    .frame(width: 30, height: 30)
+                                    .background(appState.settings.accent.color.opacity(0.12), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .contextMenu {
+                            Button("Copy name=value", systemImage: "doc.on.doc") {
+                                appState.copyToClipboard("\(cookie.name)=\(cookie.value)", sourceHost: currentHost)
+                                appState.showToast("Copied \(cookie.name)")
+                            }
+                            Button("Copy Value Only", systemImage: "text.quote") {
+                                appState.copyToClipboard(cookie.value, sourceHost: currentHost)
+                                appState.showToast("Copied value")
+                            }
+                            Button("Delete Cookie", systemImage: "trash", role: .destructive) {
+                                Task {
+                                    await appState.privacy.deleteCookie(cookie)
+                                    await refreshAll()
+                                }
+                            }
                         }
                         .swipeActions {
                             Button("Delete", role: .destructive) {
@@ -314,24 +409,98 @@ struct DevToolsSheetView: View {
                         }
                     }
                 }
+            } header: {
+                Text("Cookies (\(cookies.count))")
             }
 
-            Section("LocalStorage (\(webManager.localStorageDump.count))") {
+            Section {
+                if !webManager.localStorageDump.isEmpty {
+                    Button {
+                        if let data = try? JSONSerialization.data(withJSONObject: webManager.localStorageDump, options: [.prettyPrinted]),
+                           let json = String(data: data, encoding: .utf8) {
+                            appState.copyToClipboard(json, sourceHost: currentHost)
+                            HapticsManager.shared.success()
+                            appState.showToast("Copied LocalStorage JSON")
+                        }
+                    } label: {
+                        Label("Copy All LocalStorage (JSON)", systemImage: "doc.on.doc")
+                            .font(.caption.weight(.semibold))
+                    }
+                }
                 ForEach(Array(webManager.localStorageDump.keys.sorted()), id: \.self) { key in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(key).font(.caption.bold().monospaced())
-                        Text(webManager.localStorageDump[key] ?? "").font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(2)
+                    let val = webManager.localStorageDump[key] ?? ""
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(key).font(.caption.bold().monospaced())
+                            Text(val).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        Spacer(minLength: 4)
+                        Button {
+                            appState.copyToClipboard(val, sourceHost: currentHost)
+                            HapticsManager.shared.tap()
+                            appState.showToast("Copied \(key)")
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(appState.settings.accent.color)
+                                .frame(width: 28, height: 28)
+                                .background(appState.settings.accent.color.opacity(0.12), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .contextMenu {
+                        Button("Copy Value", systemImage: "doc.on.doc") {
+                            appState.copyToClipboard(val, sourceHost: currentHost)
+                            appState.showToast("Copied \(key)")
+                        }
+                        Button("Copy key=value", systemImage: "text.quote") {
+                            appState.copyToClipboard("\(key)=\(val)", sourceHost: currentHost)
+                            appState.showToast("Copied \(key)")
+                        }
                     }
                 }
+            } header: {
+                Text("LocalStorage (\(webManager.localStorageDump.count))")
             }
 
-            Section("SessionStorage (\(webManager.sessionStorageDump.count))") {
-                ForEach(Array(webManager.sessionStorageDump.keys.sorted()), id: \.self) { key in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(key).font(.caption.bold().monospaced())
-                        Text(webManager.sessionStorageDump[key] ?? "").font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(2)
+            Section {
+                if !webManager.sessionStorageDump.isEmpty {
+                    Button {
+                        if let data = try? JSONSerialization.data(withJSONObject: webManager.sessionStorageDump, options: [.prettyPrinted]),
+                           let json = String(data: data, encoding: .utf8) {
+                            appState.copyToClipboard(json, sourceHost: currentHost)
+                            HapticsManager.shared.success()
+                            appState.showToast("Copied SessionStorage JSON")
+                        }
+                    } label: {
+                        Label("Copy All SessionStorage (JSON)", systemImage: "doc.on.doc")
+                            .font(.caption.weight(.semibold))
                     }
                 }
+                ForEach(Array(webManager.sessionStorageDump.keys.sorted()), id: \.self) { key in
+                    let val = webManager.sessionStorageDump[key] ?? ""
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(key).font(.caption.bold().monospaced())
+                            Text(val).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        Spacer(minLength: 4)
+                        Button {
+                            appState.copyToClipboard(val, sourceHost: currentHost)
+                            HapticsManager.shared.tap()
+                            appState.showToast("Copied \(key)")
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(appState.settings.accent.color)
+                                .frame(width: 28, height: 28)
+                                .background(appState.settings.accent.color.opacity(0.12), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            } header: {
+                Text("SessionStorage (\(webManager.sessionStorageDump.count))")
             }
         }
         .listStyle(.insetGrouped)

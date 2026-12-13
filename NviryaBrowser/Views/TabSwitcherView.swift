@@ -68,7 +68,36 @@ struct TabSwitcherView: View {
                         ScrollView(showsIndicators: false) {
                             LazyVGrid(columns: columns, spacing: 14) {
                                 ForEach(filteredTabs) { tab in
-                                    tabCard(for: tab)
+                                    SwipeableTabCardView(
+                                    tab: tab,
+                                    isActive: tab.id == appState.activeTabID,
+                                    otherTabsCount: filteredTabs.count - 1,
+                                    onSelect: {
+                                        withAnimation(NVSpring.snappy) {
+                                            appState.activeTabID = tab.id
+                                        }
+                                        HapticsManager.shared.tap()
+                                        dismiss()
+                                    },
+                                    onClose: {
+                                        withAnimation(NVSpring.snappy) {
+                                            webManager.removeWebView(for: tab.id)
+                                            appState.closeTab(id: tab.id)
+                                        }
+                                    },
+                                    onCloseOthers: {
+                                        let others = filteredTabs.filter { $0.id != tab.id }
+                                        withAnimation(NVSpring.snappy) {
+                                            for o in others {
+                                                webManager.removeWebView(for: o.id)
+                                                appState.closeTab(id: o.id)
+                                            }
+                                            appState.activeTabID = tab.id
+                                        }
+                                        HapticsManager.shared.success()
+                                    },
+                                    onDismissSheet: { dismiss() }
+                                )
                                         .transition(.scale(scale: 0.92).combined(with: .opacity))
                                 }
                             }
@@ -218,119 +247,6 @@ struct TabSwitcherView: View {
         }
     }
 
-    private func tabCard(for tab: BrowserTab) -> some View {
-        let isActive = tab.id == appState.activeTabID
-        return VStack(spacing: 0) {
-            // Preview Thumbnail with Floating Easy-Tap Close Pill
-            ZStack(alignment: .topTrailing) {
-                GeometryReader { thumbGeo in
-                    if let thumb = webManager.thumbnails[tab.id] {
-                        Image(uiImage: thumb)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: thumbGeo.size.width, height: thumbGeo.size.height, alignment: .top)
-                            .clipped()
-                    } else {
-                        VStack(spacing: 8) {
-                            if tab.isStartPage {
-                                Image(systemName: "safari")
-                                    .font(.title2)
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                WebsiteFaviconView(
-                                    urlString: tab.urlString,
-                                    fallbackSymbol: "globe",
-                                    size: 30,
-                                    tint: appState.settings.accent.color
-                                )
-                            }
-                            Text(tab.host.isEmpty ? t("start_page") : tab.host)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color(uiColor: .secondarySystemGroupedBackground))
-                    }
-                }
-                .frame(height: 162)
-                .clipped()
-
-                Button {
-                    webManager.removeWebView(for: tab.id)
-                    appState.closeTab(id: tab.id)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 28, height: 28)
-                        .background(.ultraThinMaterial, in: Circle())
-                }
-                .buttonStyle(NVSpringButtonStyle())
-                .padding(8)
-            }
-
-            // Crisp Footer Title Row with Favicon
-            HStack(spacing: 6) {
-                if tab.isPinned {
-                    Image(systemName: "pin.fill")
-                        .font(.caption2)
-                        .foregroundStyle(appState.settings.accent.color)
-                } else if !tab.isStartPage {
-                    WebsiteFaviconView(
-                        urlString: tab.urlString,
-                        fallbackSymbol: "globe",
-                        size: 14,
-                        tint: .secondary
-                    )
-                }
-                Text(tab.title)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 9)
-            .background(Color(uiColor: .secondarySystemGroupedBackground))
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(isActive ? appState.settings.accent.color : Color.primary.opacity(0.08), lineWidth: isActive ? 2.5 : 0.75)
-        )
-        .shadow(color: Color.black.opacity(0.08), radius: 10, y: 4)
-        .onTapGesture {
-            withAnimation(NVSpring.snappy) {
-                appState.activeTabID = tab.id
-            }
-            HapticsManager.shared.tap()
-            dismiss()
-        }
-        .contextMenu {
-            Button(L10n.t("popout_bubble", lang: appState.settings.language), systemImage: "bubble.left.and.bubble.right") {
-                dismiss()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                    appState.popOutToFloatingBubble(tabID: tab.id)
-                }
-            }
-            Button(tab.isPinned ? "Unpin Tab" : "Pin Tab", systemImage: tab.isPinned ? "pin.slash" : "pin") {
-                appState.togglePinTab(id: tab.id)
-            }
-            Button("Duplicate Tab", systemImage: "plus.square.on.square") {
-                appState.duplicateTab(id: tab.id)
-            }
-            Button(t("split_view"), systemImage: "rectangle.split.2x1") {
-                appState.secondaryTabID = tab.id
-                appState.isSplitViewEnabled = true
-                dismiss()
-            }
-            Button("Close Tab", systemImage: "xmark", role: .destructive) {
-                webManager.removeWebView(for: tab.id)
-                appState.closeTab(id: tab.id)
-            }
-        }
-    }
-
     private var privateLockGateView: some View {
         VStack(spacing: 14) {
             Image(systemName: "faceid")
@@ -345,6 +261,200 @@ struct TabSwitcherView: View {
                 Task { _ = await appState.privacy.authenticatePrivateBrowsing() }
             }
             .buttonStyle(.borderedProminent)
+        }
+    }
+}
+
+// MARK: - Swipe-Left-to-Close Interactive Tab Card
+
+private struct SwipeableTabCardView: View {
+    @EnvironmentObject var appState: AppState
+    @EnvironmentObject var webManager: WebViewManager
+
+    let tab: BrowserTab
+    let isActive: Bool
+    let otherTabsCount: Int
+    let onSelect: () -> Void
+    let onClose: () -> Void
+    let onCloseOthers: () -> Void
+    let onDismissSheet: () -> Void
+
+    @State private var dragOffsetX: CGFloat = 0
+    @State private var isSwipingHorizontally: Bool = false
+
+    private func t(_ key: String) -> String { L10n.t(key, lang: appState.settings.language) }
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            // Red Swipe-to-Close Reveal Pill behind the card
+            if dragOffsetX < -10 {
+                HStack {
+                    Spacer()
+                    VStack(spacing: 4) {
+                        Image(systemName: "trash.fill")
+                            .font(.system(size: 18, weight: .bold))
+                        Text(t("close"))
+                            .font(.caption2.weight(.bold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .frame(maxHeight: .infinity)
+                    .background(Color.red.opacity(min(1.0, Double(-dragOffsetX) / 85.0)), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                }
+            }
+
+            VStack(spacing: 0) {
+                // Preview Thumbnail with Floating Easy-Tap Close Pill
+                ZStack(alignment: .topTrailing) {
+                    GeometryReader { thumbGeo in
+                        if let thumb = webManager.thumbnails[tab.id] {
+                            Image(uiImage: thumb)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: thumbGeo.size.width, height: thumbGeo.size.height, alignment: .top)
+                                .clipped()
+                        } else {
+                            VStack(spacing: 8) {
+                                if tab.isStartPage {
+                                    Image(systemName: "safari")
+                                        .font(.title2)
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    WebsiteFaviconView(
+                                        urlString: tab.urlString,
+                                        fallbackSymbol: "globe",
+                                        size: 30,
+                                        tint: appState.settings.accent.color
+                                    )
+                                }
+                                Text(tab.host.isEmpty ? t("start_page") : tab.host)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color(uiColor: .secondarySystemGroupedBackground))
+                        }
+                    }
+                    .frame(height: 162)
+                    .clipped()
+
+                    Button {
+                        HapticsManager.shared.tap()
+                        onClose()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 28, height: 28)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
+                    .buttonStyle(NVSpringButtonStyle())
+                    .padding(8)
+                }
+
+                // Crisp Footer Title Row with Favicon
+                HStack(spacing: 6) {
+                    if tab.isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.caption2)
+                            .foregroundStyle(appState.settings.accent.color)
+                    } else if !tab.isStartPage {
+                        WebsiteFaviconView(
+                            urlString: tab.urlString,
+                            fallbackSymbol: "globe",
+                            size: 14,
+                            tint: .secondary
+                        )
+                    }
+                    Text(tab.title)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .background(Color(uiColor: .secondarySystemGroupedBackground))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(isActive ? appState.settings.accent.color : Color.primary.opacity(0.08), lineWidth: isActive ? 2.5 : 0.75)
+            )
+            .shadow(color: Color.black.opacity(0.08), radius: 10, y: 4)
+            .offset(x: dragOffsetX)
+            .opacity(max(0.25, 1.0 - Double(-dragOffsetX) / 220.0))
+            .scaleEffect(max(0.92, 1.0 - CGFloat(-dragOffsetX) / 1400.0))
+            .onTapGesture {
+                onSelect()
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 16, coordinateSpace: .local)
+                    .onChanged { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if !isSwipingHorizontally {
+                            if abs(dx) > abs(dy) * 1.35 && dx < 0 {
+                                isSwipingHorizontally = true
+                            } else {
+                                return
+                            }
+                        }
+                        dragOffsetX = min(0, dx)
+                    }
+                    .onEnded { value in
+                        guard isSwipingHorizontally else { return }
+                        isSwipingHorizontally = false
+                        let shouldClose = value.translation.width < -82 || value.predictedEndTranslation.width < -145
+                        if shouldClose {
+                            HapticsManager.shared.tap()
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                dragOffsetX = -320
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                                onClose()
+                            }
+                        } else {
+                            withAnimation(NVSpring.bouncy) {
+                                dragOffsetX = 0
+                            }
+                        }
+                    }
+            )
+            .contextMenu {
+                Button(L10n.t("popout_bubble", lang: appState.settings.language), systemImage: "bubble.left.and.bubble.right") {
+                    onDismissSheet()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        appState.popOutToFloatingBubble(tabID: tab.id)
+                    }
+                }
+                if !tab.urlString.isEmpty {
+                    Button(t("copy_url"), systemImage: "doc.on.doc") {
+                        appState.copyToClipboard(tab.urlString, sourceHost: tab.host)
+                        HapticsManager.shared.tap()
+                        appState.showToast(t("copy_url"))
+                    }
+                }
+                Button(tab.isPinned ? "Unpin Tab" : "Pin Tab", systemImage: tab.isPinned ? "pin.slash" : "pin") {
+                    appState.togglePinTab(id: tab.id)
+                }
+                Button("Duplicate Tab", systemImage: "plus.square.on.square") {
+                    appState.duplicateTab(id: tab.id)
+                }
+                Button(t("split_view"), systemImage: "rectangle.split.2x1") {
+                    appState.secondaryTabID = tab.id
+                    appState.isSplitViewEnabled = true
+                    onDismissSheet()
+                }
+                if otherTabsCount > 0 {
+                    Button("Close Other Tabs (\(otherTabsCount))", systemImage: "xmark.square", role: .destructive) {
+                        onCloseOthers()
+                    }
+                }
+                Button("Close Tab", systemImage: "xmark", role: .destructive) {
+                    onClose()
+                }
+            }
         }
     }
 }

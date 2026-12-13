@@ -1017,16 +1017,27 @@ final class WebViewManager: NSObject, ObservableObject {
         }
         let js = #"""
         (function() {
-            function parseAlpha(c) {
-                if (!c || c === 'transparent' || c === 'rgba(0, 0, 0, 0)') return 0;
-                var m = c.match(/rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\)/);
-                return m ? parseFloat(m[1]) : 1;
+            var cvs = document.createElement('canvas');
+            cvs.width = 1; cvs.height = 1;
+            var ctx = cvs.getContext('2d', { willReadFrequently: true });
+            function normalizeCSSColor(raw) {
+                if (!raw || raw === 'transparent') return null;
+                try {
+                    ctx.clearRect(0, 0, 1, 1);
+                    ctx.fillStyle = 'rgba(0,0,0,0)';
+                    ctx.fillStyle = raw;
+                    ctx.fillRect(0, 0, 1, 1);
+                    var d = ctx.getImageData(0, 0, 1, 1).data;
+                    if (d[3] < 120) return null;
+                    return 'rgb(' + d[0] + ',' + d[1] + ',' + d[2] + ')';
+                } catch (e) { return null; }
             }
             function firstOpaque(nodes) {
                 for (var j = 0; j < nodes.length; j++) {
                     if (!nodes[j]) continue;
                     var bg = getComputedStyle(nodes[j]).backgroundColor;
-                    if (parseAlpha(bg) > 0.6) return bg;
+                    var norm = normalizeCSSColor(bg);
+                    if (norm) return norm;
                 }
                 return '';
             }
@@ -1044,28 +1055,25 @@ final class WebViewManager: NSObject, ObservableObject {
             var w = Math.max(10, window.innerWidth || 375);
             var h = Math.max(10, window.innerHeight || 667);
 
-            // Top color: prefer real rendered top pixels, then meta theme-color, then body/html
-            var topColor = firstOpaque(chainAt(Math.floor(w / 2), 6));
+            // Top color: sample multiple points across top edge (handles oklch, display-p3, Tailwind v4, sticky dark headers)
+            var topColor = firstOpaque(chainAt(Math.floor(w / 2), 6))
+                || firstOpaque(chainAt(14, 6))
+                || firstOpaque(chainAt(Math.max(14, w - 14), 6));
             if (!topColor) {
                 var metas = document.querySelectorAll('meta[name="theme-color"]');
                 for (var i = 0; i < metas.length; i++) {
                     var content = metas[i].getAttribute('content');
-                    if (content && content.trim().length > 0) {
-                        var el = document.createElement('div');
-                        el.style.color = content.trim();
-                        document.documentElement.appendChild(el);
-                        var resolved = getComputedStyle(el).color;
-                        el.remove();
-                        if (parseAlpha(resolved) > 0.5) { topColor = resolved; break; }
-                    }
+                    var normMeta = normalizeCSSColor(content && content.trim());
+                    if (normMeta) { topColor = normMeta; break; }
                 }
             }
             if (!topColor) {
                 topColor = firstOpaque([document.querySelector('header, nav'), document.body, document.documentElement]);
             }
 
-            // Bottom color: sample real bottom edge of viewport (e.g. dark footer / bottom tab bar)
-            var bottomColor = firstOpaque(chainAt(Math.floor(w / 2), Math.max(8, h - 8)));
+            // Bottom color: sample real bottom edge of viewport
+            var bottomColor = firstOpaque(chainAt(Math.floor(w / 2), Math.max(8, h - 8)))
+                || firstOpaque(chainAt(14, Math.max(8, h - 8)));
             if (!bottomColor) {
                 bottomColor = firstOpaque([document.querySelector('footer, [role="tablist"], nav:last-of-type'), document.body, document.documentElement]);
             }
@@ -1077,16 +1085,81 @@ final class WebViewManager: NSObject, ObservableObject {
         """#
         webView.evaluateJavaScript(js) { [weak self] result, _ in
             Task { @MainActor in
-                guard let self, let dict = result as? [String: Any] else { return }
-                let topCol = (dict["top"] as? String).flatMap { Self.parseCSSRGB($0) }
-                let botCol = (dict["bottom"] as? String).flatMap { Self.parseCSSRGB($0) }
+                guard let self else { return }
+                let dict = result as? [String: Any]
+                let topCol = (dict?["top"] as? String).flatMap { Self.parseCSSRGB($0) }
+                let botCol = (dict?["bottom"] as? String).flatMap { Self.parseCSSRGB($0) }
                 if let topCol {
                     self.applyDetectedThemeColor(topCol, bottomColor: botCol ?? topCol, for: tabID, webView: webView)
                 } else if let botCol {
                     self.applyDetectedThemeColor(botCol, bottomColor: botCol, for: tabID, webView: webView)
                 }
+                // Always verify with real rendered pixel snapshot for gradients / dark images / backdrop-blur headers!
+                self.sampleRenderedEdgePixels(for: webView, tabID: tabID)
             }
         }
+    }
+
+    /// Reads actual rendered pixels from the top & bottom 2pt strips of WKWebView so gradients,
+    /// dark hero images, backdrop-blur headers, and Tailwind oklch/p3 pages NEVER leave a white safe zone.
+    private func sampleRenderedEdgePixels(for webView: WKWebView, tabID: UUID) {
+        let bounds = webView.bounds
+        guard bounds.width > 20, bounds.height > 40 else { return }
+
+        let topCfg = WKSnapshotConfiguration()
+        topCfg.rect = CGRect(x: 0, y: 2, width: bounds.width, height: 2)
+        topCfg.snapshotWidth = 16
+        topCfg.afterScreenUpdates = false
+
+        let botCfg = WKSnapshotConfiguration()
+        botCfg.rect = CGRect(x: 0, y: max(2, bounds.height - 4), width: bounds.width, height: 2)
+        botCfg.snapshotWidth = 16
+        botCfg.afterScreenUpdates = false
+
+        webView.takeSnapshot(with: topCfg) { [weak self, weak webView] topImg, _ in
+            guard let topImg, let topColor = Self.averageColor(of: topImg) else { return }
+            Task { @MainActor in
+                guard let self, let webView else { return }
+                webView.takeSnapshot(with: botCfg) { [weak self, weak webView] botImg, _ in
+                    let botColor = botImg.flatMap { Self.averageColor(of: $0) } ?? topColor
+                    Task { @MainActor in
+                        guard let self, let webView else { return }
+                        self.applyDetectedThemeColor(topColor, bottomColor: botColor, for: tabID, webView: webView)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func averageColor(of image: UIImage) -> UIColor? {
+        guard let cgImage = image.cgImage else { return nil }
+        let w = min(cgImage.width, 16)
+        let h = min(cgImage.height, 4)
+        guard w > 0, h > 0 else { return nil }
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var rSum: CGFloat = 0, gSum: CGFloat = 0, bSum: CGFloat = 0, count: CGFloat = 0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let a = CGFloat(pixels[i + 3]) / 255.0
+            if a > 0.5 {
+                rSum += CGFloat(pixels[i]) / 255.0
+                gSum += CGFloat(pixels[i + 1]) / 255.0
+                bSum += CGFloat(pixels[i + 2]) / 255.0
+                count += 1
+            }
+        }
+        guard count > 0 else { return nil }
+        return UIColor(red: rSum / count, green: gSum / count, blue: bSum / count, alpha: 1.0)
     }
 
     private func applyDetectedThemeColor(_ color: UIColor, bottomColor: UIColor? = nil, for tabID: UUID, webView: WKWebView) {
@@ -1394,6 +1467,10 @@ extension WebViewManager: WKNavigationDelegate {
         }
         samplePageThemeColor(for: webView, tabID: tabID)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self, weak webView] in
+            guard let self, let webView else { return }
+            self.samplePageThemeColor(for: webView, tabID: tabID)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.15) { [weak self, weak webView] in
             guard let self, let webView else { return }
             self.samplePageThemeColor(for: webView, tabID: tabID)
         }
