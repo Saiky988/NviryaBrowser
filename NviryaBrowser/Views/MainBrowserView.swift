@@ -211,6 +211,11 @@ private struct BrowserCanvasView: View {
                 .ignoresSafeArea()
                 .animation(.easeInOut(duration: 0.22), value: webManager.activePageThemeColor)
 
+            // Hidden Live Background Tab Host (keeps up to maxBackgroundActiveTabs mounted for YouTube audio & countdown timers)
+            if appState.settings.backgroundKeepAliveEnabled {
+                BackgroundKeepAliveHostView()
+            }
+
             VStack(spacing: 0) {
                 // 1. Top Chrome (Native PC Mode OR Top Bar Mode) — Docked ABOVE WebView
                 if appState.settings.isDesktopWindowMode && !appState.isSplitViewEnabled {
@@ -352,6 +357,44 @@ private struct TabContentSlotView: View {
         } else {
             WebViewRepresentable(tab: tab, manager: webManager)
         }
+    }
+}
+
+/// Keeps the most recently used background web tabs (up to `maxBackgroundActiveTabs`) mounted in a
+/// 1x1 hidden layer so iOS WebKit does not suspend background YouTube audio or countdown timers.
+private struct BackgroundKeepAliveHostView: View {
+    @EnvironmentObject var appState: AppState
+    @EnvironmentObject var webManager: WebViewManager
+
+    private var backgroundTabs: [BrowserTab] {
+        let limit = max(0, min(10, appState.settings.maxBackgroundActiveTabs))
+        guard limit > 0 else { return [] }
+        let excludedIDs: Set<UUID> = {
+            var set = Set<UUID>()
+            if let active = appState.activeTabID { set.insert(active) }
+            if appState.isSplitViewEnabled, let sec = appState.secondaryTabID { set.insert(sec) }
+            for fid in appState.floatingTabIDs { set.insert(fid) }
+            return set
+        }()
+        return appState.tabs
+            .filter { !$0.isStartPage && !excludedIDs.contains($0.id) }
+            .sorted { $0.lastAccessed > $1.lastAccessed }
+            .prefix(limit)
+            .map { $0 }
+    }
+
+    var body: some View {
+        ZStack {
+            ForEach(backgroundTabs) { tab in
+                WebViewRepresentable(tab: tab, manager: webManager)
+                    .id(tab.id)
+                    .frame(width: 1, height: 1)
+            }
+        }
+        .frame(width: 1, height: 1)
+        .opacity(0.001)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

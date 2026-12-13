@@ -33,12 +33,152 @@ final class PrivacyManager: ObservableObject {
         isPrivateBrowsingUnlocked = false
     }
 
+    // MARK: - Website Data & Cache Management
+
+    struct WebsiteDataRecordItem: Identifiable {
+        let id: String
+        let displayName: String
+        let dataTypeLabels: [String]
+        let record: WKWebsiteDataRecord
+    }
+
+    struct StorageBreakdown {
+        var totalCacheBytes: Int64 = 0
+        var urlCacheBytes: Int64 = 0
+        var downloadsBytes: Int64 = 0
+        var websiteCount: Int = 0
+
+        var formattedTotalCache: String {
+            ByteCountFormatter.string(fromByteCount: max(0, totalCacheBytes), countStyle: .file)
+        }
+        var formattedDownloads: String {
+            ByteCountFormatter.string(fromByteCount: max(0, downloadsBytes), countStyle: .file)
+        }
+    }
+
+    func fetchWebsiteDataRecords() async -> [WebsiteDataRecordItem] {
+        let store = WKWebsiteDataStore.default()
+        let types = WKWebsiteDataStore.allWebsiteDataTypes()
+        let records = await store.dataRecords(ofTypes: types)
+        return records
+            .filter { !$0.displayName.isEmpty }
+            .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+            .map { rec in
+                WebsiteDataRecordItem(
+                    id: rec.displayName,
+                    displayName: rec.displayName,
+                    dataTypeLabels: Self.humanReadableDataTypes(rec.dataTypes),
+                    record: rec
+                )
+            }
+    }
+
+    func computeStorageBreakdown() async -> StorageBreakdown {
+        let records = await fetchWebsiteDataRecords()
+        let urlCacheBytes = Int64(URLCache.shared.currentDiskUsage)
+        let fm = FileManager.default
+        let cachesURL = fm.urls(for: .cachesDirectory, in: .userDomainMask).first
+        let libraryURL = fm.urls(for: .libraryDirectory, in: .userDomainMask).first
+        let docsURL = fm.urls(for: .documentDirectory, in: .userDomainMask).first
+
+        let cachesDirSize = cachesURL.map { Self.directorySize(at: $0) } ?? 0
+        let webkitCacheSize = libraryURL.map { Self.directorySize(at: $0.appendingPathComponent("WebKit")) } ?? 0
+        let downloadsSize = docsURL.map { Self.directorySize(at: $0.appendingPathComponent("Downloads")) } ?? 0
+
+        return StorageBreakdown(
+            totalCacheBytes: max(urlCacheBytes, cachesDirSize) + webkitCacheSize,
+            urlCacheBytes: urlCacheBytes,
+            downloadsBytes: downloadsSize,
+            websiteCount: records.count
+        )
+    }
+
+    func clearCacheOnly() async {
+        let store = WKWebsiteDataStore.default()
+        let cacheTypes: Set<String> = [
+            WKWebsiteDataTypeDiskCache,
+            WKWebsiteDataTypeMemoryCache,
+            WKWebsiteDataTypeOfflineWebApplicationCache,
+            WKWebsiteDataTypeFetchCache
+        ]
+        await store.removeData(ofTypes: cacheTypes, modifiedSince: .distantPast)
+        URLCache.shared.removeAllCachedResponses()
+        HapticsManager.shared.success()
+    }
+
+    func clearCookiesOnly() async {
+        let store = WKWebsiteDataStore.default()
+        let cookieTypes: Set<String> = [
+            WKWebsiteDataTypeCookies,
+            WKWebsiteDataTypeSessionStorage
+        ]
+        await store.removeData(ofTypes: cookieTypes, modifiedSince: .distantPast)
+        HapticsManager.shared.success()
+    }
+
+    func clearSiteStorageOnly() async {
+        let store = WKWebsiteDataStore.default()
+        let storageTypes: Set<String> = [
+            WKWebsiteDataTypeLocalStorage,
+            WKWebsiteDataTypeIndexedDBDatabases,
+            WKWebsiteDataTypeWebSQLDatabases,
+            WKWebsiteDataTypeServiceWorkerRegistrations
+        ]
+        await store.removeData(ofTypes: storageTypes, modifiedSince: .distantPast)
+        HapticsManager.shared.success()
+    }
+
+    func deleteWebsiteDataRecord(_ item: WebsiteDataRecordItem) async {
+        let store = WKWebsiteDataStore.default()
+        await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), for: [item.record])
+        HapticsManager.shared.tap()
+    }
+
+    private static func humanReadableDataTypes(_ types: Set<String>) -> [String] {
+        var labels: [String] = []
+        if types.contains(WKWebsiteDataTypeDiskCache) || types.contains(WKWebsiteDataTypeMemoryCache) || types.contains(WKWebsiteDataTypeFetchCache) {
+            labels.append("Cache")
+        }
+        if types.contains(WKWebsiteDataTypeCookies) {
+            labels.append("Cookies")
+        }
+        if types.contains(WKWebsiteDataTypeLocalStorage) || types.contains(WKWebsiteDataTypeSessionStorage) {
+            labels.append("Storage")
+        }
+        if types.contains(WKWebsiteDataTypeIndexedDBDatabases) || types.contains(WKWebsiteDataTypeWebSQLDatabases) {
+            labels.append("DB")
+        }
+        if types.contains(WKWebsiteDataTypeServiceWorkerRegistrations) {
+            labels.append("SW")
+        }
+        return labels.isEmpty ? ["Data"] : labels
+    }
+
+    private static func directorySize(at url: URL) -> Int64 {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(
+            at: url,
+            includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else { return 0 }
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            if let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+               values.isRegularFile == true,
+               let size = values.fileSize {
+                total += Int64(size)
+            }
+        }
+        return total
+    }
+
     // MARK: - Clear Browsing Data
 
     func clearAllWebsiteData() async {
         let store = WKWebsiteDataStore.default()
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
         await store.removeData(ofTypes: types, modifiedSince: .distantPast)
+        URLCache.shared.removeAllCachedResponses()
         HapticsManager.shared.success()
     }
 

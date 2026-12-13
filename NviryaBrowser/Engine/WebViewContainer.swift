@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import UIKit
+import AVFoundation
 
 /// Manages pooled WKWebView instances per tab, JS bridge messages, DevTools streams,
 /// live thumbnails, Element Picker, Reader Mode, Screenshots, and WebArchive exports.
@@ -60,6 +61,59 @@ final class WebViewManager: NSObject, ObservableObject {
         return txt
     }()
 
+    /// Keeps YouTube / web audio and countdown timers alive when switching tabs or locking screen
+    /// whenever `window.__nviryaKeepAlive` is true.
+    private static let backgroundKeepAliveScript: String = #"""
+    (function() {
+        if (window.__nviryaKeepAliveInstalled) return;
+        window.__nviryaKeepAliveInstalled = true;
+        window.__nviryaKeepAlive = true;
+        try {
+            var origHiddenDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+            var origVisDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
+            Object.defineProperty(document, 'hidden', {
+                configurable: true,
+                get: function() { return window.__nviryaKeepAlive ? false : (origHiddenDesc && origHiddenDesc.get ? origHiddenDesc.get.call(document) : false); }
+            });
+            Object.defineProperty(document, 'visibilityState', {
+                configurable: true,
+                get: function() { return window.__nviryaKeepAlive ? 'visible' : (origVisDesc && origVisDesc.get ? origVisDesc.get.call(document) : 'visible'); }
+            });
+            Object.defineProperty(document, 'webkitHidden', {
+                configurable: true,
+                get: function() { return window.__nviryaKeepAlive ? false : document.hidden; }
+            });
+            Object.defineProperty(document, 'webkitVisibilityState', {
+                configurable: true,
+                get: function() { return window.__nviryaKeepAlive ? 'visible' : document.visibilityState; }
+            });
+        } catch (e) {}
+        var blockWhenKeepAlive = function(e) {
+            if (window.__nviryaKeepAlive) {
+                e.stopImmediatePropagation();
+            }
+        };
+        document.addEventListener('visibilitychange', blockWhenKeepAlive, true);
+        document.addEventListener('webkitvisibilitychange', blockWhenKeepAlive, true);
+        window.addEventListener('blur', blockWhenKeepAlive, true);
+    })();
+    """#
+
+    func configureAudioSessionForBackground(enabled: Bool) {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            if enabled {
+                try session.setCategory(.playback, mode: .default, options: [])
+                try session.setActive(true)
+            } else {
+                try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+            }
+        } catch {}
+        for wv in webViews.values {
+            wv.evaluateJavaScript("window.__nviryaKeepAlive = \(enabled ? "true" : "false");", completionHandler: nil)
+        }
+    }
+
     func webView(for tab: BrowserTab) -> WKWebView {
         if let existing = webViews[tab.id] {
             return existing
@@ -77,6 +131,12 @@ final class WebViewManager: NSObject, ObservableObject {
         if !bridgeScriptSource.isEmpty {
             ucc.addUserScript(WKUserScript(source: bridgeScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
+        let keepAliveFlag = (appState?.settings.backgroundKeepAliveEnabled ?? true) ? "true" : "false"
+        ucc.addUserScript(WKUserScript(
+            source: Self.backgroundKeepAliveScript + "\nwindow.__nviryaKeepAlive = \(keepAliveFlag);",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false
+        ))
         if let appState, appState.settings.adBlockEnabled, !adGuardLiteSource.isEmpty {
             ucc.addUserScript(WKUserScript(source: adGuardLiteSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }

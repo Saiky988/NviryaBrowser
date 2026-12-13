@@ -18,7 +18,7 @@ struct SettingsView: View {
 
     private var appVersionDisplay: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "9"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "10"
         return "\(short) (\(build))"
     }
 
@@ -252,8 +252,46 @@ struct SettingsView: View {
                     }
                 }
 
+                // Background Execution (YouTube Background Audio & Countdown Keep-Alive)
+                Section {
+                    Toggle(isOn: $appState.settings.backgroundKeepAliveEnabled) {
+                        HStack(spacing: 12) {
+                            NVSettingsIcon(symbol: "waveform.circle.fill", color: .purple)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(tr("bg_keep_alive"))
+                                Text(tr("bg_keep_alive_desc"))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+
+                    if appState.settings.backgroundKeepAliveEnabled {
+                        Picker(selection: $appState.settings.maxBackgroundActiveTabs) {
+                            ForEach([1, 2, 3, 5, 8, 10], id: \.self) { count in
+                                Text("\(count) \(tr("bg_tabs_unit"))").tag(count)
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                NVSettingsIcon(symbol: "square.stack.3d.up.fill", color: .indigo)
+                                Text(tr("bg_max_tabs"))
+                            }
+                        }
+                    }
+                } header: {
+                    Text(tr("bg_section"))
+                }
+
                 // Privacy & Security (Working Quad9 + AdGuard RFC 8484 DoH!)
                 Section(tr("privacy_security")) {
+                    NavigationLink {
+                        CacheDataManagerView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            NVSettingsIcon(symbol: "internaldrive.fill", color: .cyan)
+                            Text(tr("cache_data_nav"))
+                        }
+                    }
                     Toggle(isOn: $appState.settings.redirectPromptEnabled) {
                         HStack(spacing: 12) {
                             NVSettingsIcon(symbol: "arrow.uturn.right.circle.fill", color: .orange)
@@ -461,5 +499,243 @@ struct ToolbarCustomizerView: View {
         }
         .navigationTitle("Toolbar Layout")
         .toolbar { EditButton() }
+    }
+}
+
+
+// MARK: - Cache & Website Data Manager View
+
+struct CacheDataManagerView: View {
+    @EnvironmentObject var appState: AppState
+    @EnvironmentObject var webManager: WebViewManager
+
+    @State private var breakdown = PrivacyManager.StorageBreakdown()
+    @State private var records: [PrivacyManager.WebsiteDataRecordItem] = []
+    @State private var isLoading: Bool = true
+    @State private var searchText: String = ""
+    @State private var showConfirmClearAll: Bool = false
+
+    private var lang: AppLanguage { appState.settings.language }
+    private func tr(_ key: String) -> String { L10n.t(key, lang: lang) }
+
+    private var filteredRecords: [PrivacyManager.WebsiteDataRecordItem] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty { return records }
+        return records.filter { $0.displayName.lowercased().contains(q) }
+    }
+
+    var body: some View {
+        List {
+            // Storage Summary Card
+            Section {
+                HStack(spacing: 12) {
+                    storageStatBox(
+                        title: tr("cache_disk_size"),
+                        value: breakdown.formattedTotalCache,
+                        icon: "externaldrive.fill",
+                        color: appState.settings.accent.color
+                    )
+                    storageStatBox(
+                        title: tr("cache_sites_count"),
+                        value: "\(breakdown.websiteCount)",
+                        icon: "globe",
+                        color: .indigo
+                    )
+                    storageStatBox(
+                        title: tr("cache_downloads_size"),
+                        value: breakdown.formattedDownloads,
+                        icon: "arrow.down.circle.fill",
+                        color: .green
+                    )
+                }
+                .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
+                .listRowBackground(Color.clear)
+            }
+
+            // Granular Clear Actions
+            Section {
+                Button {
+                    Task {
+                        await appState.privacy.clearCacheOnly()
+                        webManager.thumbnails.removeAll()
+                        appState.showToast(tr("cache_cleared_toast"))
+                        await reloadStats()
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        NVSettingsIcon(symbol: "sparkles", color: .blue)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tr("cache_clear_only"))
+                                .foregroundStyle(.primary)
+                            Text(tr("cache_clear_only_desc"))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                Button {
+                    Task {
+                        await appState.privacy.clearCookiesOnly()
+                        appState.showToast(tr("cookies_cleared_toast"))
+                        await reloadStats()
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        NVSettingsIcon(symbol: "key.slash.fill", color: .orange)
+                        Text(tr("cache_clear_cookies"))
+                            .foregroundStyle(.primary)
+                    }
+                }
+
+                Button {
+                    Task {
+                        await appState.privacy.clearSiteStorageOnly()
+                        appState.showToast(tr("storage_cleared_toast"))
+                        await reloadStats()
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        NVSettingsIcon(symbol: "cylinder.split.1x2.fill", color: .purple)
+                        Text(tr("cache_clear_storage"))
+                            .foregroundStyle(.primary)
+                    }
+                }
+
+                Button {
+                    appState.history.removeAll()
+                    appState.saveState()
+                    HapticsManager.shared.success()
+                    appState.showToast(tr("history_cleared_toast"))
+                } label: {
+                    HStack(spacing: 12) {
+                        NVSettingsIcon(symbol: "clock.arrow.circlepath", color: .teal)
+                        HStack {
+                            Text(tr("cache_clear_history"))
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Text("\(appState.history.count)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                Button(role: .destructive) {
+                    showConfirmClearAll = true
+                } label: {
+                    HStack(spacing: 12) {
+                        NVSettingsIcon(symbol: "trash.fill", color: .red)
+                        Text(tr("clear_all_data"))
+                    }
+                }
+            }
+
+            // Per-Website Data Records
+            Section(tr("cache_websites_section")) {
+                if isLoading {
+                    HStack {
+                        Spacer()
+                        ProgressView()
+                        Spacer()
+                    }
+                    .padding(.vertical, 12)
+                } else if filteredRecords.isEmpty {
+                    Text(tr("cache_no_sites"))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(filteredRecords) { item in
+                        HStack(spacing: 10) {
+                            WebsiteFaviconView(
+                                urlString: "https://\(item.displayName)",
+                                fallbackSymbol: "globe",
+                                size: 22,
+                                tint: appState.settings.accent.color
+                            )
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.displayName)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                                HStack(spacing: 4) {
+                                    ForEach(item.dataTypeLabels, id: \.self) { badge in
+                                        Text(badge)
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.secondary.opacity(0.14), in: Capsule())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            Spacer()
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                Task {
+                                    await appState.privacy.deleteWebsiteDataRecord(item)
+                                    await reloadStats()
+                                }
+                            } label: {
+                                Label(tr("clear"), systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(tr("cache_data_title"))
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $searchText, prompt: tr("cache_search_sites"))
+        .refreshable {
+            await reloadStats()
+        }
+        .task {
+            await reloadStats()
+        }
+        .alert(tr("clear_all_data"), isPresented: $showConfirmClearAll) {
+            Button(tr("cancel"), role: .cancel) {}
+            Button(tr("clear"), role: .destructive) {
+                Task {
+                    await appState.privacy.clearAllWebsiteData()
+                    appState.history.removeAll()
+                    webManager.thumbnails.removeAll()
+                    appState.saveState()
+                    appState.showToast(tr("clear_all_data"))
+                    await reloadStats()
+                }
+            }
+        }
+    }
+
+    private func reloadStats() async {
+        isLoading = true
+        async let b = appState.privacy.computeStorageBreakdown()
+        async let r = appState.privacy.fetchWebsiteDataRecords()
+        breakdown = await b
+        records = await r
+        isLoading = false
+    }
+
+    private func storageStatBox(title: String, value: String, icon: String, color: Color) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(color)
+            Text(value)
+                .font(.subheadline.bold().monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .padding(.horizontal, 6)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }

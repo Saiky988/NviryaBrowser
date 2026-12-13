@@ -47,6 +47,7 @@ struct NviryaBrowserApp: App {
             .onAppear {
                 webManager.appState = appState
                 webManager.syncActiveState(for: appState.activeTabID)
+                webManager.configureAudioSessionForBackground(enabled: appState.settings.backgroundKeepAliveEnabled)
                 if appState.settings.isDesktopWindowMode {
                     OrientationManager.applyDesktopMode(true)
                 }
@@ -60,6 +61,9 @@ struct NviryaBrowserApp: App {
                         }
                     }
                 }
+            }
+            .onChange(of: appState.settings.backgroundKeepAliveEnabled) { _, enabled in
+                webManager.configureAudioSessionForBackground(enabled: enabled)
             }
             .onOpenURL { url in
                 handleIncomingURL(url)

@@ -524,6 +524,8 @@ struct BrowserSettings: Codable, Equatable {
     var hasAcceptedOnboarding: Bool = false
     var siteZoomLevels: [String: Double] = [:]
     var autoNewTabIntervalMinutes: Int = 30
+    var backgroundKeepAliveEnabled: Bool = true
+    var maxBackgroundActiveTabs: Int = 3
 
     init() {}
 
@@ -569,6 +571,8 @@ struct BrowserSettings: Codable, Equatable {
         hasAcceptedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasAcceptedOnboarding) ?? false
         siteZoomLevels = try c.decodeIfPresent([String: Double].self, forKey: .siteZoomLevels) ?? [:]
         autoNewTabIntervalMinutes = try c.decodeIfPresent(Int.self, forKey: .autoNewTabIntervalMinutes) ?? 30
+        backgroundKeepAliveEnabled = try c.decodeIfPresent(Bool.self, forKey: .backgroundKeepAliveEnabled) ?? true
+        maxBackgroundActiveTabs = try c.decodeIfPresent(Int.self, forKey: .maxBackgroundActiveTabs) ?? 3
     }
 }
 
