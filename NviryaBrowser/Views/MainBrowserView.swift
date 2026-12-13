@@ -676,90 +676,148 @@ private struct PageActionsMenuView: View {
     }
 }
 
-// MARK: - Dual-Pane Split View Workspace
+// MARK: - Dual-Pane Split View Workspace (Auto Top/Bottom in Portrait, Left/Right in Landscape)
 
 private struct SplitViewWorkspaceView: View {
     let primary: BrowserTab
     let secondary: BrowserTab
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var webManager: WebViewManager
+    /// nil = auto (Top/Bottom in Portrait, Left/Right in Landscape); true = force horizontal; false = force vertical
+    @State private var forceHorizontal: Bool? = nil
 
     private var lang: AppLanguage { appState.settings.language }
 
     var body: some View {
-        VStack(spacing: 0) {
-            GeometryReader { geo in
-                let paneWidth = max(120, (geo.size.width - 1.5) / 2.0)
-                HStack(spacing: 0) {
-                    splitPaneColumn(tab: primary, isPrimary: true)
-                        .frame(width: paneWidth, height: geo.size.height)
-                        .clipped()
-                    Rectangle().fill(Color.primary.opacity(0.16)).frame(width: 1.5, height: geo.size.height)
-                    splitPaneColumn(tab: secondary, isPrimary: false)
-                        .frame(width: paneWidth, height: geo.size.height)
-                        .clipped()
-                }
-            }
+        GeometryReader { geo in
+            let isLandscape = geo.size.width > geo.size.height
+            let useSideBySide = forceHorizontal ?? isLandscape
 
-            HStack(spacing: 10) {
-                Button {
-                    appState.toggleDesktopWindowMode()
-                } label: {
-                    Label(appState.settings.isDesktopWindowMode ? L10n.t("pc_mode_on", lang: lang) : L10n.t("pc_mode", lang: lang),
-                          systemImage: "desktopcomputer")
+            VStack(spacing: 0) {
+                Group {
+                    if useSideBySide {
+                        HStack(spacing: 0) {
+                            splitPaneColumn(tab: primary, isPrimary: true)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .clipped()
+                            Rectangle()
+                                .fill(Color.primary.opacity(0.16))
+                                .frame(width: 1.5)
+                            splitPaneColumn(tab: secondary, isPrimary: false)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .clipped()
+                        }
+                    } else {
+                        VStack(spacing: 0) {
+                            splitPaneColumn(tab: primary, isPrimary: true)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .clipped()
+                            Rectangle()
+                                .fill(Color.primary.opacity(0.16))
+                                .frame(height: 1.5)
+                            splitPaneColumn(tab: secondary, isPrimary: false)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .clipped()
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                // Clean Single-Line Split View Control Bar (Zero 2-line wrap, full-bleed bottom safe area)
+                HStack(spacing: 8) {
+                    Button {
+                        appState.toggleDesktopWindowMode()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "desktopcomputer")
+                            Text(appState.settings.isDesktopWindowMode ? "PC: ON" : "PC")
+                        }
                         .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 7)
                         .background(appState.settings.isDesktopWindowMode ? appState.settings.accent.color : Color.secondary.opacity(0.15), in: Capsule())
                         .foregroundStyle(appState.settings.isDesktopWindowMode ? Color.white : Color.primary)
-                }
-                .buttonStyle(NVSpringButtonStyle())
-
-                Button {
-                    withAnimation(NVSpring.bouncy) {
-                        let tmp = appState.activeTabID
-                        appState.activeTabID = appState.secondaryTabID
-                        appState.secondaryTabID = tmp
                     }
-                    HapticsManager.shared.select()
-                } label: {
-                    Label(L10n.t("swap", lang: lang), systemImage: "arrow.left.arrow.right")
+                    .buttonStyle(NVSpringButtonStyle())
+
+                    Button {
+                        withAnimation(NVSpring.bouncy) {
+                            forceHorizontal = !useSideBySide
+                        }
+                        HapticsManager.shared.select()
+                    } label: {
+                        Image(systemName: useSideBySide ? "rectangle.split.1x2" : "rectangle.split.2x1")
+                            .font(.caption.weight(.semibold))
+                            .frame(width: 34, height: 32)
+                            .background(Color.secondary.opacity(0.14), in: Circle())
+                            .foregroundStyle(.primary)
+                    }
+                    .buttonStyle(NVSpringButtonStyle())
+
+                    Button {
+                        withAnimation(NVSpring.bouncy) {
+                            let tmp = appState.activeTabID
+                            appState.activeTabID = appState.secondaryTabID
+                            appState.secondaryTabID = tmp
+                        }
+                        HapticsManager.shared.select()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: useSideBySide ? "arrow.left.arrow.right" : "arrow.up.arrow.down")
+                            Text(L10n.t("swap", lang: lang))
+                        }
                         .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 7)
-                        .nvGlassCapsule()
-                }
-                .buttonStyle(NVSpringButtonStyle())
+                        .background(Color.secondary.opacity(0.14), in: Capsule())
+                        .foregroundStyle(.primary)
+                    }
+                    .buttonStyle(NVSpringButtonStyle())
 
-                Spacer()
+                    Spacer(minLength: 4)
 
-                Button {
-                    if let id = appState.activeTabID { webManager.captureThumbnail(for: id) }
-                    appState.activeCover = .tabSwitcher
-                } label: {
-                    Image(systemName: "square.on.square")
+                    Button {
+                        if let id = appState.activeTabID { webManager.captureThumbnail(for: id) }
+                        appState.activeCover = .tabSwitcher
+                    } label: {
+                        Image(systemName: "square.on.square")
+                            .font(.caption.weight(.semibold))
+                            .frame(width: 34, height: 32)
+                            .background(Color.secondary.opacity(0.14), in: Circle())
+                            .foregroundStyle(.primary)
+                    }
+                    .buttonStyle(NVSpringButtonStyle())
+
+                    Button {
+                        withAnimation(NVSpring.bouncy) { appState.isSplitViewEnabled = false }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "xmark")
+                            Text(L10n.t("exit_split", lang: lang))
+                        }
                         .font(.caption.weight(.semibold))
-                        .frame(width: 34, height: 32)
-                        .nvGlassCapsule()
-                }
-                .buttonStyle(NVSpringButtonStyle())
-
-                Button {
-                    withAnimation(NVSpring.bouncy) { appState.isSplitViewEnabled = false }
-                } label: {
-                    Label(L10n.t("exit_split", lang: lang), systemImage: "xmark")
-                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 7)
                         .background(Color.red.opacity(0.15), in: Capsule())
                         .foregroundStyle(Color.red)
+                    }
+                    .buttonStyle(NVSpringButtonStyle())
                 }
-                .buttonStyle(NVSpringButtonStyle())
+                .padding(.horizontal, 12)
+                .padding(.top, 7)
+                .padding(.bottom, 6)
+                .background(Color(uiColor: .systemBackground).ignoresSafeArea(edges: .bottom))
+                .overlay(alignment: .top) { NVDivider() }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(.ultraThinMaterial)
+            .frame(width: geo.size.width, height: geo.size.height)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func splitPaneColumn(tab: BrowserTab, isPrimary: Bool) -> some View {
@@ -806,7 +864,8 @@ private struct SplitViewWorkspaceView: View {
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 5)
-            .background(.ultraThinMaterial)
+            .background(Color(uiColor: .secondarySystemBackground))
+            .overlay(alignment: .bottom) { NVDivider() }
 
             TabContentSlotView(tab: tab)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -835,49 +894,61 @@ private struct StartPageView: View {
     }
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: isPC ? 14 : 18) {
-                // Brand Header
-                HStack(alignment: .center, spacing: 10) {
-                    Image("LaunchLogo")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: isPC ? 32 : 40, height: isPC ? 32 : 40)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(tab.isPrivate ? tr("private") : "Nvirya")
-                            .font(.system(size: isPC ? 21 : 27, weight: .bold, design: .rounded))
-                        Text(tab.isPrivate ? tr("private_session") : (isPC ? tr("pc_mode_on") : tr("native_browser")))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    HStack(spacing: 8) {
-                        Button {
-                            appState.toggleDesktopWindowMode()
-                            appState.restartInterfaceForPCMode()
-                        } label: {
-                            Image(systemName: isPC ? "desktopcomputer" : "iphone")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(isPC ? appState.settings.accent.color : Color.primary)
-                                .frame(width: isPC ? 32 : 36, height: isPC ? 32 : 36)
-                                .background(cardSurfaceColor, in: Circle())
-                                .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
-                        }
-                        .buttonStyle(NVSpringButtonStyle())
+        GeometryReader { geo in
+            let isNarrow = geo.size.width < 280
+            let hPad: CGFloat = isNarrow ? 10 : 18
+            let favColumns = isNarrow ? 2 : (isPC ? 6 : 4)
+            let tileSize: CGFloat = isNarrow ? 44 : (isPC ? 46 : 56)
 
-                        Button { appState.activeSheet = .settings } label: {
-                            Image(systemName: "gearshape.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .frame(width: isPC ? 32 : 36, height: isPC ? 32 : 36)
-                                .background(cardSurfaceColor, in: Circle())
-                                .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: isPC || isNarrow ? 14 : 18) {
+                    // Brand Header (Single-line safe even in narrow split panes)
+                    HStack(alignment: .center, spacing: isNarrow ? 7 : 10) {
+                        Image("LaunchLogo")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: isNarrow ? 28 : (isPC ? 32 : 40), height: isNarrow ? 28 : (isPC ? 32 : 40))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(tab.isPrivate ? tr("private") : "Nvirya")
+                                .font(.system(size: isNarrow ? 17 : (isPC ? 21 : 27), weight: .bold, design: .rounded))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                            if !isNarrow {
+                                Text(tab.isPrivate ? tr("private_session") : (isPC ? tr("pc_mode_on") : tr("native_browser")))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
                         }
-                        .buttonStyle(NVSpringButtonStyle())
+                        Spacer(minLength: 4)
+                        HStack(spacing: isNarrow ? 6 : 8) {
+                            Button {
+                                appState.toggleDesktopWindowMode()
+                                appState.restartInterfaceForPCMode()
+                            } label: {
+                                Image(systemName: isPC ? "desktopcomputer" : "iphone")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(isPC ? appState.settings.accent.color : Color.primary)
+                                    .frame(width: isNarrow ? 30 : (isPC ? 32 : 36), height: isNarrow ? 30 : (isPC ? 32 : 36))
+                                    .background(cardSurfaceColor, in: Circle())
+                                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
+                            }
+                            .buttonStyle(NVSpringButtonStyle())
+
+                            Button { appState.activeSheet = .settings } label: {
+                                Image(systemName: "gearshape.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .frame(width: isNarrow ? 30 : (isPC ? 32 : 36), height: isNarrow ? 30 : (isPC ? 32 : 36))
+                                    .background(cardSurfaceColor, in: Circle())
+                                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
+                            }
+                            .buttonStyle(NVSpringButtonStyle())
+                        }
                     }
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, isPC ? 10 : 14)
+                    .padding(.horizontal, hPad)
+                    .padding(.top, isPC || isNarrow ? 10 : 14)
 
                 // Inline Quick Search Capsule (Zero-Lag GPU-Flat Surface)
                 Button {
@@ -892,6 +963,7 @@ private struct StartPageView: View {
                         Text(tab.isPrivate ? tr("private_search") : tr("search_placeholder"))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                         Spacer()
                         Image(systemName: "qrcode.viewfinder")
                             .font(.subheadline)
@@ -951,7 +1023,7 @@ private struct StartPageView: View {
                     .padding(.horizontal, 18)
 
                     LazyVGrid(
-                        columns: Array(repeating: GridItem(.flexible(), spacing: isPC ? 10 : 12), count: isPC ? 6 : 4),
+                        columns: Array(repeating: GridItem(.flexible(), spacing: isPC ? 10 : 12), count: favColumns),
                         spacing: isPC ? 12 : 14
                     ) {
                         ForEach(appState.shortcuts) { item in
@@ -967,7 +1039,7 @@ private struct StartPageView: View {
                                         size: isPC ? 24 : 28,
                                         tint: appState.settings.accent.color
                                     )
-                                    .frame(width: isPC ? 46 : 56, height: isPC ? 46 : 56)
+                                    .frame(width: tileSize, height: tileSize)
                                     .background(cardSurfaceColor, in: RoundedRectangle(cornerRadius: isPC ? 13 : 16, style: .continuous))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: isPC ? 13 : 16, style: .continuous)
@@ -1106,7 +1178,7 @@ private struct StartPageView: View {
             }
             .frame(maxWidth: isPC ? 740 : .infinity, alignment: .leading)
             .frame(maxWidth: .infinity)
-            .padding(.bottom, isPC ? 36 : 104)
+            .padding(.bottom, 28)
         }
         .background {
             if let bg = appState.homeBackgroundImage {
@@ -1124,7 +1196,8 @@ private struct StartPageView: View {
                     .ignoresSafeArea()
             }
         }
-        .alert("Add Favorite", isPresented: $showAddShortcutAlert) {
+        }
+        .alert(tr("add_favorite"), isPresented: $showAddShortcutAlert) {
             TextField("Title (e.g. Nvirya)", text: $newShortcutTitle)
             TextField("https://...", text: $newShortcutURL)
             Button("Add") {
@@ -1151,6 +1224,7 @@ private struct StartPageView: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
@@ -1456,7 +1530,7 @@ private struct PCBrowserChromeBarView: View {
                                     .font(.system(size: 9.5))
                                     .foregroundStyle(webManager.currentTLS.isSecure ? Color.secondary : Color.orange)
                             }
-                            Text(appState.activeTab?.urlString.isEmpty == false ? (appState.activeTab?.urlString ?? "") : L10n.t("search_placeholder", lang: lang))
+                            Text(appState.activeTab?.isStartPage == false ? (appState.activeTab?.host.isEmpty == false ? (appState.activeTab?.host ?? "") : (appState.activeTab?.urlString ?? "")) : L10n.t("search_placeholder", lang: lang))
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(appState.activeTab?.isStartPage == true ? Color.secondary : Color.primary)
                                 .lineLimit(1)

@@ -211,16 +211,43 @@ final class WebViewManager: NSObject, ObservableObject {
     }
     func stopLoading() { activeWebView()?.stopLoading() }
 
-    /// Applies full-width responsive zoom (50% - 300%) using WebKit CSS zoom on <html>
-    /// while keeping WKWebView.pageZoom = 1.0 so iOS NEVER shrinks the layout box to the left
-    /// or leaves blank white space on the right side.
+    /// Applies crisp native WebKit viewport scaling (50% - 300%) via `<meta name="viewport">`
+    /// instead of CSS `zoom` (which breaks flex/grid line-heights and search bars) and keeps
+    /// `WKWebView.pageZoom = 1.0` (which otherwise shrinks the layout box to the left).
     func applyCSSZoom(_ zoom: Double, to wv: WKWebView) {
         let clamped = min(3.0, max(0.5, zoom))
         if abs(wv.pageZoom - 1.0) > 0.001 {
             wv.pageZoom = 1.0
         }
-        let zStr = String(format: "%.2f", clamped)
-        let js = "(function(){var z=" + zStr + ";var h=document.documentElement;if(!h)return;if(Math.abs(z-1.0)<0.01){h.style.removeProperty('zoom');h.style.removeProperty('-webkit-text-size-adjust');}else{h.style.setProperty('zoom',String(z),'important');h.style.setProperty('-webkit-text-size-adjust','100%','important');}})();"
+        let viewWidth = max(320.0, Double(wv.bounds.width > 100 ? wv.bounds.width : UIScreen.main.bounds.width))
+        let logicalWidth = max(320, Int((viewWidth / clamped).rounded()))
+        let zStr = String(format: "%.3f", clamped)
+        let js = """
+        (function(){
+            var h = document.documentElement;
+            if (h) {
+                h.style.removeProperty('zoom');
+                h.style.removeProperty('-webkit-text-size-adjust');
+            }
+            var head = document.head || document.getElementsByTagName('head')[0];
+            if (!head) return;
+            var meta = document.querySelector('meta[name="viewport"]');
+            if (!meta) {
+                meta = document.createElement('meta');
+                meta.name = 'viewport';
+                head.appendChild(meta);
+            }
+            if (typeof window.__nviryaOrigViewport === 'undefined') {
+                window.__nviryaOrigViewport = meta.getAttribute('content') || 'width=device-width, initial-scale=1.0';
+            }
+            var z = \(zStr);
+            if (Math.abs(z - 1.0) < 0.01) {
+                meta.setAttribute('content', window.__nviryaOrigViewport);
+            } else {
+                meta.setAttribute('content', 'width=\(logicalWidth), initial-scale=' + z + ', maximum-scale=5.0, user-scalable=yes');
+            }
+        })();
+        """
         wv.evaluateJavaScript(js, completionHandler: nil)
     }
 
@@ -874,6 +901,7 @@ struct WebViewRepresentable: UIViewRepresentable {
 
     func updateUIView(_ uiView: UIView, context: Context) {
         attachWebView(to: uiView)
+        uiView.setNeedsLayout()
     }
 
     private func attachWebView(to container: UIView) {

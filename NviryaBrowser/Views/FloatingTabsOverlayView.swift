@@ -39,18 +39,17 @@ struct FloatingTabsOverlayView: View {
                             HapticsManager.shared.tap()
                         }
 
-                    // Expanded Zalo/Messenger Layout: Top Horizontal Bubble Strip + Tall Popup Window Below
-                    VStack(spacing: 10) {
+                    // Expanded Zalo/Messenger Layout: Clean Floating Avatar Row + Full-Height Popup Window Below
+                    VStack(spacing: 8) {
                         topBubbleStrip(selectedID: activeFloating.id)
-                            .padding(.top, 8)
+                            .padding(.top, 6)
                             .transition(.move(edge: .top).combined(with: .opacity))
 
                         floatingPopupWindow(for: activeFloating, containerSize: geo.size)
-                            .transition(.scale(scale: 0.90, anchor: .top).combined(with: .opacity))
-
-                        Spacer(minLength: 6)
+                            .transition(.scale(scale: 0.92, anchor: .top).combined(with: .opacity))
                     }
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 4)
                     .zIndex(70)
                 } else if let leadTab = floatingTabs.last {
                     // Collapsed State: ONE Unified Draggable Chat Head Bubble (1:1 Global Drag Tracking)
@@ -256,35 +255,23 @@ struct FloatingTabsOverlayView: View {
                         .buttonStyle(NVSpringButtonStyle())
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 6)
             }
-
-            // Collapse all back into 1 bubble
-            Button {
-                withAnimation(NVSpring.bouncy) {
-                    appState.expandedFloatingTabID = nil
-                }
-                HapticsManager.shared.tap()
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 36, height: 36)
-                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: Circle())
-            }
-            .buttonStyle(NVSpringButtonStyle())
-            .padding(.trailing, 8)
         }
-        .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: Capsule())
-        .shadow(color: Color.black.opacity(0.18), radius: 12, y: 4)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            withAnimation(NVSpring.bouncy) {
+                appState.expandedFloatingTabID = nil
+            }
+            HapticsManager.shared.tap()
+        }
     }
 
     // MARK: - Tall Floating Mini-Browser Popup Window (~80% height)
 
     private func floatingPopupWindow(for tab: BrowserTab, containerSize: CGSize) -> some View {
-        let popupWidth = min(containerSize.width - 16, 520)
-        let popupHeight = max(360, containerSize.height * 0.80)
+        let popupWidth = min(containerSize.width - 16, 620)
+        let popupHeight = max(360, containerSize.height - 78)
 
         return VStack(spacing: 0) {
             // Compact Header
