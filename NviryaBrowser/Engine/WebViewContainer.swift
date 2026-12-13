@@ -70,6 +70,109 @@ final class WebViewManager: NSObject, ObservableObject {
         return txt
     }()
 
+    private static let gmStoreDefaultsKey = "com.nvirya.browser.adguard.gmstore.v1"
+
+    private func loadPersistedGMStoreJSON() -> String {
+        let dict = UserDefaults.standard.dictionary(forKey: Self.gmStoreDefaultsKey) ?? [:]
+        guard let data = try? JSONSerialization.data(withJSONObject: dict),
+              let str = String(data: data, encoding: .utf8) else { return "{}" }
+        return str
+    }
+
+    private func saveGMValue(key: String, value: Any?) {
+        var dict = UserDefaults.standard.dictionary(forKey: Self.gmStoreDefaultsKey) ?? [:]
+        if let value, JSONSerialization.isValidJSONObject([value]) {
+            dict[key] = value
+        } else if value == nil {
+            dict.removeValue(forKey: key)
+        }
+        UserDefaults.standard.set(dict, forKey: Self.gmStoreDefaultsKey)
+    }
+
+    /// Full native Userscript GM_* runtime injected BEFORE `nvirya_adguard_lite.js` (v2.1.0)
+    /// so `unsafeWindow`, `GM_addStyle`, cross-domain `GM_getValue`/`GM_setValue`/`GM_deleteValue`,
+    /// and CORS-free native `GM_xmlhttpRequest` run at 100% full power in every frame.
+    private func buildAdGuardGMShimScript() -> String {
+        let initialStoreJSON = loadPersistedGMStoreJSON()
+        return #"""
+        (function() {
+            if (window.__nviryaGMRuntimeReady) return;
+            window.__nviryaGMRuntimeReady = true;
+            window.unsafeWindow = window;
+            var __memStore = \#(initialStoreJSON);
+            var __xhrCallbacks = {};
+            var __xhrSeq = 1;
+
+            function __postGM(type, payload) {
+                try {
+                    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.nviryaBridge) {
+                        window.webkit.messageHandlers.nviryaBridge.postMessage({
+                            type: type,
+                            payload: payload || {},
+                            url: String(location.href || ''),
+                            ts: Date.now()
+                        });
+                    }
+                } catch (_) {}
+            }
+
+            window.GM_addStyle = function(css) {
+                try {
+                    var el = document.createElement('style');
+                    el.setAttribute('data-nvirya-gm-style', '1');
+                    el.textContent = String(css || '');
+                    var root = document.head || document.documentElement;
+                    if (root) root.appendChild(el);
+                    else document.addEventListener('DOMContentLoaded', function() { (document.head || document.documentElement).appendChild(el); }, { once: true });
+                    return el;
+                } catch (_) { return null; }
+            };
+
+            window.GM_getValue = function(k, defVal) {
+                if (Object.prototype.hasOwnProperty.call(__memStore, k)) return __memStore[k];
+                return defVal;
+            };
+
+            window.GM_setValue = function(k, v) {
+                __memStore[k] = v;
+                __postGM('gmStorageSet', { key: String(k), value: v });
+            };
+
+            window.GM_deleteValue = function(k) {
+                delete __memStore[k];
+                __postGM('gmStorageDel', { key: String(k) });
+            };
+
+            window.__nviryaGMXhrResolve = function(id, ok, status, text, finalUrl) {
+                var cb = __xhrCallbacks[id];
+                if (!cb) return;
+                delete __xhrCallbacks[id];
+                try {
+                    if (ok && typeof cb.onload === 'function') {
+                        cb.onload({ status: status || 200, statusText: 'OK', responseText: String(text || ''), response: String(text || ''), finalUrl: String(finalUrl || cb.url || '') });
+                    } else if (!ok && typeof cb.onerror === 'function') {
+                        cb.onerror({ status: status || 0, error: String(text || 'Network error') });
+                    }
+                } catch (_) {}
+            };
+
+            window.GM_xmlhttpRequest = function(opts) {
+                if (!opts || !opts.url) return;
+                var id = __xhrSeq++;
+                __xhrCallbacks[id] = opts;
+                __postGM('gmXhr', {
+                    id: id,
+                    method: String(opts.method || 'GET').toUpperCase(),
+                    url: String(opts.url),
+                    headers: opts.headers || {},
+                    timeout: Number(opts.timeout || 10000)
+                });
+                return { abort: function() { delete __xhrCallbacks[id]; } };
+            };
+        })();
+        """#
+    }
+
     /// Keeps YouTube / web audio and countdown timers alive even when exiting the app or locking the screen.
     /// Tracks playing HTML5 `<video>` / `<audio>` elements and provides `__nviryaResumeBackgroundMedia()`
     /// to counter WebKit's automatic background video pause on iOS.
@@ -332,6 +435,12 @@ final class WebViewManager: NSObject, ObservableObject {
         // Use weak proxy to avoid retain cycle
         ucc.add(WeakScriptMessageHandler(delegate: self), name: "nviryaBridge")
 
+        // 1. Inject Full GM_* Runtime + Nvirya AdGuard Lite v2.1.0 FIRST at document-start
+        // so its mainWorldShield hooks pristine native window.open/fetch/XHR before anything else!
+        if let appState, appState.settings.adBlockEnabled, !adGuardLiteSource.isEmpty {
+            ucc.addUserScript(WKUserScript(source: buildAdGuardGMShimScript(), injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            ucc.addUserScript(WKUserScript(source: adGuardLiteSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        }
         if !bridgeScriptSource.isEmpty {
             ucc.addUserScript(WKUserScript(source: bridgeScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
@@ -341,9 +450,6 @@ final class WebViewManager: NSObject, ObservableObject {
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         ))
-        if let appState, appState.settings.adBlockEnabled, !adGuardLiteSource.isEmpty {
-            ucc.addUserScript(WKUserScript(source: adGuardLiteSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        }
         if let ruleList = appState?.adBlock.compiledRuleList, appState?.settings.adBlockEnabled == true {
             ucc.add(ruleList)
         }
@@ -412,6 +518,10 @@ final class WebViewManager: NSObject, ObservableObject {
         for wv in webViews.values {
             let ucc = wv.configuration.userContentController
             ucc.removeAllUserScripts()
+            if appState.settings.adBlockEnabled, !adGuardLiteSource.isEmpty {
+                ucc.addUserScript(WKUserScript(source: buildAdGuardGMShimScript(), injectionTime: .atDocumentStart, forMainFrameOnly: false))
+                ucc.addUserScript(WKUserScript(source: adGuardLiteSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            }
             if !bridgeScriptSource.isEmpty {
                 ucc.addUserScript(WKUserScript(source: bridgeScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
             }
@@ -421,9 +531,6 @@ final class WebViewManager: NSObject, ObservableObject {
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: false
             ))
-            if appState.settings.adBlockEnabled, !adGuardLiteSource.isEmpty {
-                ucc.addUserScript(WKUserScript(source: adGuardLiteSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-            }
             for script in appState.userscripts where script.isEnabled {
                 let time: WKUserScriptInjectionTime = script.runAtDocumentStart ? .atDocumentStart : .atDocumentEnd
                 ucc.addUserScript(WKUserScript(source: Self.wrapUserscript(script), injectionTime: time, forMainFrameOnly: true))
@@ -1128,6 +1235,53 @@ extension WebViewManager: WKScriptMessageHandler {
                 let reason = payload["reason"] as? String ?? "Network Filter"
                 self.appState?.adBlock.recordNetworkBlock(host: host, target: target, reason: reason)
 
+            case "adblockPopup":
+                let kind = payload["kind"] as? String ?? "popup"
+                let reason = payload["reason"] as? String ?? "AdGuard Lite v2.1.0"
+                self.blockedPopupCount += 1
+                self.appState?.adBlock.recordPopupBlock(host: host, target: kind, reason: reason)
+
+            case "gmStorageSet":
+                if let key = payload["key"] as? String {
+                    self.saveGMValue(key: key, value: payload["value"])
+                }
+
+            case "gmStorageDel":
+                if let key = payload["key"] as? String {
+                    self.saveGMValue(key: key, value: nil)
+                }
+
+            case "gmXhr":
+                if let reqID = payload["id"] as? Int,
+                   let urlStr = payload["url"] as? String,
+                   let reqURL = URL(string: urlStr) {
+                    let method = payload["method"] as? String ?? "GET"
+                    let headers = payload["headers"] as? [String: String] ?? [:]
+                    let timeoutMs = payload["timeout"] as? Double ?? 10000
+                    let targetWV = self.webViews.values.first(where: { $0.configuration.userContentController === userContentController })
+                    Task {
+                        var req = URLRequest(url: reqURL)
+                        req.httpMethod = method
+                        req.timeoutInterval = max(3, timeoutMs / 1000.0)
+                        for (hk, hv) in headers { req.setValue(hv, forHTTPHeaderField: hk) }
+                        do {
+                            let (data, resp) = try await URLSession.shared.data(for: req)
+                            let status = (resp as? HTTPURLResponse)?.statusCode ?? 200
+                            let text = String(data: data, encoding: .utf8) ?? ""
+                            let finalURL = resp.url?.absoluteString ?? urlStr
+                            let payloadJSON = (try? String(data: JSONSerialization.data(withJSONObject: [text, finalURL]), encoding: .utf8)) ?? "[\"\",\"\"]"
+                            await MainActor.run {
+                                targetWV?.evaluateJavaScript("window.__nviryaGMXhrResolve && window.__nviryaGMXhrResolve(\(reqID), true, \(status), (\(payloadJSON))[0], (\(payloadJSON))[1]);", completionHandler: nil)
+                            }
+                        } catch {
+                            let errJSON = (try? String(data: JSONSerialization.data(withJSONObject: [error.localizedDescription]), encoding: .utf8)) ?? "[\"Error\"]"
+                            await MainActor.run {
+                                targetWV?.evaluateJavaScript("window.__nviryaGMXhrResolve && window.__nviryaGMXhrResolve(\(reqID), false, 0, (\(errJSON))[0], '');", completionHandler: nil)
+                            }
+                        }
+                    }
+                }
+
             case "privacyEvent":
                 let detail = payload["detail"] as? String ?? "Privacy event"
                 self.appState?.adBlock.appendLog(host: host, target: detail, action: .blocked, reason: "Privacy Guard")
@@ -1258,11 +1412,23 @@ extension WebViewManager: WKUIDelegate {
         let isCrossOrigin = !currentHost.isEmpty && !targetHost.isEmpty && currentHost != targetHost && !targetHost.hasSuffix("." + currentHost)
         let isHostAllowed = appState.tempAllowedRedirectHosts.contains(currentHost)
 
-        // Intercept popups or suspicious cross-origin redirects with Interactive Notice instead of silent kill or crash
-        if appState.settings.popupBlockerEnabled && !isHostAllowed && (navigationAction.navigationType != .linkActivated || (isCrossOrigin && appState.adBlock.shouldBlockNavigationURL(url, currentHost: currentHost))) {
+        // Fortress Popup Blocker:
+        // 1. Block ALL scripted/non-link popups, about:blank popups, and known ad/popup URLs.
+        // 2. Intercept ALL cross-origin target=_blank/window.open popups from non-trusted sites
+        //    so ad overlays/popunders can NEVER open a surprise tab — user chooses via interactive banner!
+        let isBlankOrScript = url.absoluteString.isEmpty || url.scheme?.lowercased() == "about" || url.scheme?.lowercased() == "javascript"
+        let isTrustedSource = appState.adBlock.isTrustedPortalHost(currentHost)
+        let isKnownBad = appState.adBlock.shouldBlockNavigationURL(url, currentHost: currentHost)
+        let shouldInterceptPopup = appState.settings.popupBlockerEnabled && !isHostAllowed && (
+            isBlankOrScript ||
+            navigationAction.navigationType != .linkActivated ||
+            isKnownBad ||
+            (isCrossOrigin && !isTrustedSource)
+        )
+        if shouldInterceptPopup {
             blockedPopupCount += 1
             appState.adBlock.recordPopupBlock(host: currentHost, target: targetHost.isEmpty ? url.absoluteString : targetHost)
-            if appState.settings.redirectPromptEnabled, let tabID = sourceTabID {
+            if !isBlankOrScript, appState.settings.redirectPromptEnabled, let tabID = sourceTabID {
                 appState.presentRedirectPrompt(
                     RedirectPromptRequest(sourceHost: currentHost, targetURL: url, kind: "popup", tabID: tabID)
                 )

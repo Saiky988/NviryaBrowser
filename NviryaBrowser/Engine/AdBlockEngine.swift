@@ -86,7 +86,12 @@ final class AdBlockEngine: ObservableObject {
         "bidswitch.net", "demdex.net", "krxd.net", "bluekai.com",
         "branch.io", "appsflyer.com", "adjust.com", "kochava.com",
         "flurry.com", "unityads.unity3d.com", "applovin.com", "vungle.com",
-        "inmobi.com", "mopub.com", "chartboost.com", "ironsrc.com"
+        "inmobi.com", "mopub.com", "chartboost.com", "ironsrc.com",
+        "clickadu.com", "clickadilla.com", "hilltopads.net", "monetag.com", "adsterra.com",
+        "adspyglass.com", "realsrv.com", "exosrv.com", "trafficstars.com", "pushground.com",
+        "richpush.co", "galaksion.com", "evadav.com", "rollerads.com", "acscdn.com",
+        "onclkds.com", "tsyndicate.com", "go2cloud.org", "voluumtrk.com", "bemobtracks.com",
+        "profitableratecpm.com", "highperformanceformat.com", "topcreativeformat.com"
     ]
 
     // MARK: - Compile WKContentRuleList
@@ -208,9 +213,13 @@ final class AdBlockEngine: ObservableObject {
                 let (data, _) = try await URLSession.shared.data(from: url)
                 if let text = String(data: data, encoding: .utf8) {
                     let lines = text.components(separatedBy: .newlines)
-                    let sample = lines.prefix(600).joined(separator: "\n")
+                    let usable = lines.filter { l in
+                        let t = l.trimmingCharacters(in: .whitespaces)
+                        return t.hasPrefix("||") || t.contains("##")
+                    }
+                    let sample = usable.prefix(2500).joined(separator: "\n")
                     filterLists[idx].rawRules = sample
-                    filterLists[idx].ruleCount = lines.filter { !$0.isEmpty && !$0.hasPrefix("!") }.count
+                    filterLists[idx].ruleCount = usable.count
                     filterLists[idx].lastUpdated = Date()
                 }
             } catch {
@@ -253,14 +262,55 @@ final class AdBlockEngine: ObservableObject {
         return nil
     }
 
+    static let trustedPortalSuffixes: [String] = [
+        "google.com", "google.com.vn", "bing.com", "duckduckgo.com", "youtube.com", "youtu.be",
+        "github.com", "wikipedia.org", "reddit.com", "apple.com", "nvirya.com",
+        "facebook.com", "x.com", "twitter.com", "instagram.com", "tiktok.com",
+        "zalo.me", "telegram.org", "t.me", "discord.com"
+    ]
+
+    static let suspiciousPopupTLDs: Set<String> = [
+        "xyz", "top", "click", "cfd", "icu", "buzz", "sbs", "cyou", "monster",
+        "rest", "bar", "cam", "loan", "win", "bid", "work", "gq", "ml", "cf", "ga", "tk"
+    ]
+
+    static let suspiciousPopupPathTokens: [String] = [
+        "/afu.php", "/popunder", "/popup", "/adclick", "/click.php", "/go.php",
+        "/redirect?", "zoneid=", "clickid=", "subid=", "bannerid=", "popads", "exoclick"
+    ]
+
+    func isTrustedPortalHost(_ host: String) -> Bool {
+        let h = host.lowercased()
+        guard !h.isEmpty else { return false }
+        return Self.trustedPortalSuffixes.contains { h == $0 || h.hasSuffix(".\($0)") }
+    }
+
     func shouldBlockNavigationURL(_ url: URL, currentHost: String) -> Bool {
+        let scheme = (url.scheme ?? "").lowercased()
+        if scheme == "about" || scheme == "javascript" { return true }
         let host = (url.host ?? "").lowercased()
-        guard !host.isEmpty, host != currentHost.lowercased() else { return false }
+        let cur = currentHost.lowercased()
+        guard !host.isEmpty, host != cur, !host.hasSuffix(".\(cur)"), !cur.hasSuffix(".\(host)") else { return false }
         for blocked in Self.builtInBlockedDomains where host == blocked || host.hasSuffix(".\(blocked)") {
             blockedNetworkCount += 1
-            persistStats()
             blockedTrackerCount += 1
+            persistStats()
             appendLog(host: currentHost, target: host, action: .blocked, reason: "Built-in Ad/Tracker Rule")
+            return true
+        }
+        let full = url.absoluteString.lowercased()
+        for token in Self.suspiciousPopupPathTokens where full.contains(token) {
+            blockedPopupCount += 1
+            persistStats()
+            appendLog(host: currentHost, target: host, action: .blocked, reason: "Popup/Redirect Pattern")
+            return true
+        }
+        if let tld = host.split(separator: ".").last.map(String.init),
+           Self.suspiciousPopupTLDs.contains(tld),
+           !isTrustedPortalHost(cur) {
+            blockedPopupCount += 1
+            persistStats()
+            appendLog(host: currentHost, target: host, action: .blocked, reason: "High-Risk Ad TLD (.\(tld))")
             return true
         }
         return false
