@@ -689,7 +689,7 @@ extension WebViewManager: WKUIDelegate {
         DispatchQueue.main.async { [weak self, weak appState] in
             guard let self, let appState else { return }
             let isPriv = appState.tabs.first(where: { $0.id == sourceTabID })?.isPrivate ?? appState.isPrivateMode
-            let newTab = appState.createNewTab(urlString: cleaned.absoluteString, isPrivate: isPriv, inBackground: false)
+            let newTab = appState.createNewTab(urlString: cleaned.absoluteString, inBackground: false, isPrivate: isPriv)
             self.load(url: cleaned, in: newTab.id)
         }
         return nil

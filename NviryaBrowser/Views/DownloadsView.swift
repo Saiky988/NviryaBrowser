@@ -16,8 +16,8 @@ struct DownloadsView: View {
 
     private var filteredDownloads: [DownloadRecord] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if q.isEmpty { return appState.downloads.records }
-        return appState.downloads.records.filter {
+        if q.isEmpty { return appState.downloads.downloads }
+        return appState.downloads.downloads.filter {
             $0.filename.lowercased().contains(q) || $0.sourceURL.lowercased().contains(q)
         }
     }
@@ -25,7 +25,7 @@ struct DownloadsView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if appState.downloads.records.isEmpty {
+                if appState.downloads.downloads.isEmpty {
                     ContentUnavailableView(
                         tr("empty_downloads"),
                         systemImage: "arrow.down.circle",
@@ -38,7 +38,7 @@ struct DownloadsView: View {
                         }
                         .onDelete { offsets in
                             for idx in offsets where idx < filteredDownloads.count {
-                                appState.downloads.delete(id: filteredDownloads[idx].id)
+                                appState.downloads.deleteDownload(id: filteredDownloads[idx].id)
                             }
                         }
                     }
@@ -50,10 +50,10 @@ struct DownloadsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    if !appState.downloads.records.isEmpty {
+                    if !appState.downloads.downloads.isEmpty {
                         Button(tr("clear"), role: .destructive) {
-                            for r in appState.downloads.records {
-                                appState.downloads.delete(id: r.id)
+                            for r in appState.downloads.downloads {
+                                appState.downloads.deleteDownload(id: r.id)
                             }
                         }
                     }
@@ -103,7 +103,7 @@ struct DownloadsView: View {
 
                 Spacer()
 
-                if record.state == .completed, let url = appState.downloads.fileURL(for: record) {
+                if record.state == .completed, let url = appState.downloads.localFileURL(for: record) {
                     HStack(spacing: 8) {
                         Button {
                             previewURL = url
