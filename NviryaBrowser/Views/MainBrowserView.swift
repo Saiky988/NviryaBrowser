@@ -758,7 +758,7 @@ private struct SplitViewWorkspaceView: View {
     }
 }
 
-// MARK: - Peak Start Page (Fixed Custom Background + Real Favicons + Unclipped Quick Access + Recently Visited)
+// MARK: - 120fps Zero-Lag Adaptive Start Page (Mobile + Native PC Mode + Long-Press Delete)
 
 private struct StartPageView: View {
     let tab: BrowserTab
@@ -770,47 +770,60 @@ private struct StartPageView: View {
 
     private var lang: AppLanguage { appState.settings.language }
     private func tr(_ key: String) -> String { L10n.t(key, lang: lang) }
+    private var isPC: Bool { appState.settings.isDesktopWindowMode }
+
+    private var cardSurfaceColor: Color {
+        appState.homeBackgroundImage != nil
+            ? Color(uiColor: .secondarySystemGroupedBackground).opacity(0.90)
+            : Color(uiColor: .secondarySystemGroupedBackground)
+    }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: isPC ? 14 : 18) {
                 // Brand Header
-                HStack(alignment: .center, spacing: 12) {
+                HStack(alignment: .center, spacing: 10) {
                     Image("LaunchLogo")
                         .resizable()
                         .scaledToFit()
-                        .frame(width: 40, height: 40)
-                    VStack(alignment: .leading, spacing: 2) {
+                        .frame(width: isPC ? 32 : 40, height: isPC ? 32 : 40)
+                    VStack(alignment: .leading, spacing: 1) {
                         Text(tab.isPrivate ? tr("private") : "Nvirya")
-                            .font(.system(size: 28, weight: .bold, design: .rounded))
-                        Text(tab.isPrivate ? tr("private_session") : tr("native_browser"))
+                            .font(.system(size: isPC ? 21 : 27, weight: .bold, design: .rounded))
+                        Text(tab.isPrivate ? tr("private_session") : (isPC ? tr("pc_mode_on") : tr("native_browser")))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
                     HStack(spacing: 8) {
-                        Button { appState.toggleDesktopWindowMode() } label: {
-                            Image(systemName: appState.settings.isDesktopWindowMode ? "desktopcomputer" : "iphone")
+                        Button {
+                            appState.toggleDesktopWindowMode()
+                            appState.restartInterfaceForPCMode()
+                        } label: {
+                            Image(systemName: isPC ? "desktopcomputer" : "iphone")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(appState.settings.isDesktopWindowMode ? appState.settings.accent.color : Color.primary)
-                                .frame(width: 38, height: 38)
-                                .nvGlassCapsule()
+                                .foregroundStyle(isPC ? appState.settings.accent.color : Color.primary)
+                                .frame(width: isPC ? 32 : 36, height: isPC ? 32 : 36)
+                                .background(cardSurfaceColor, in: Circle())
+                                .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
                         }
                         .buttonStyle(NVSpringButtonStyle())
 
                         Button { appState.activeSheet = .settings } label: {
                             Image(systemName: "gearshape.fill")
                                 .font(.subheadline.weight(.semibold))
-                                .frame(width: 38, height: 38)
-                                .nvGlassCapsule()
+                                .foregroundStyle(.primary)
+                                .frame(width: isPC ? 32 : 36, height: isPC ? 32 : 36)
+                                .background(cardSurfaceColor, in: Circle())
+                                .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
                         }
                         .buttonStyle(NVSpringButtonStyle())
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 14)
+                .padding(.horizontal, 18)
+                .padding(.top, isPC ? 10 : 14)
 
-                // Inline Quick Search Capsule (anchors the Start Page cleanly!)
+                // Inline Quick Search Capsule (Zero-Lag GPU-Flat Surface)
                 Button {
                     appState.addressBarTargetTabID = tab.id
                     appState.activeCover = .addressOverlay
@@ -828,19 +841,20 @@ private struct StartPageView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
-                    .padding(.horizontal, 16)
-                    .frame(height: 46)
-                    .nvGlassCapsule()
+                    .padding(.horizontal, 15)
+                    .frame(height: isPC ? 38 : 46)
+                    .background(cardSurfaceColor, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
                 }
                 .buttonStyle(NVSpringButtonStyle(scale: 0.98))
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 18)
 
                 // Nvirya Shield 3-Metric Privacy Card
                 Button { appState.activeSheet = .adBlock } label: {
-                    VStack(spacing: 10) {
+                    VStack(spacing: 8) {
                         HStack {
                             Image(systemName: "shield.lefthalf.filled")
-                                .font(.headline)
+                                .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(appState.settings.accent.color)
                             Text(tr("shield_title"))
                                 .font(.subheadline.weight(.semibold))
@@ -851,19 +865,20 @@ private struct StartPageView: View {
                                 .foregroundStyle(.tertiary)
                         }
                         HStack(spacing: 8) {
-                            miniMetric(value: "\(appState.adBlock.blockedNetworkCount)", label: "Network")
-                            miniMetric(value: "\(appState.adBlock.hiddenCosmeticCount)", label: "Cosmetic")
+                            miniMetric(value: "\(appState.adBlock.blockedNetworkCount)", label: tr("shield_stats_network"))
+                            miniMetric(value: "\(appState.adBlock.hiddenCosmeticCount)", label: tr("shield_stats_hidden"))
                             miniMetric(value: "\(appState.adBlock.cleanedTrackingURLCount)", label: tr("cleaned"))
                         }
                     }
-                    .padding(14)
-                    .nvGlassCard(cornerRadius: 20, interactive: true)
+                    .padding(isPC ? 11 : 14)
+                    .background(cardSurfaceColor, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.6))
                 }
                 .buttonStyle(NVSpringButtonStyle(scale: 0.98))
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 18)
 
-                // Favorites Grid with Real Website Favicons!
-                VStack(alignment: .leading, spacing: 12) {
+                // Favorites Grid with Cached Real Favicons + Long-Press Delete
+                VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text(tr("favorites"))
                             .font(.subheadline.weight(.semibold))
@@ -877,24 +892,31 @@ private struct StartPageView: View {
                                 .foregroundStyle(appState.settings.accent.color)
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 18)
 
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 16) {
+                    LazyVGrid(
+                        columns: Array(repeating: GridItem(.flexible(), spacing: isPC ? 10 : 12), count: isPC ? 6 : 4),
+                        spacing: isPC ? 12 : 14
+                    ) {
                         ForEach(appState.shortcuts) { item in
                             Button {
                                 if let url = URL(string: item.urlString) {
                                     webManager.load(url: url, in: tab.id)
                                 }
                             } label: {
-                                VStack(spacing: 7) {
+                                VStack(spacing: 6) {
                                     WebsiteFaviconView(
                                         urlString: item.urlString,
                                         fallbackSymbol: item.systemImage,
-                                        size: 30,
+                                        size: isPC ? 24 : 28,
                                         tint: appState.settings.accent.color
                                     )
-                                    .frame(width: 58, height: 58)
-                                    .nvGlassCard(cornerRadius: 16, interactive: true)
+                                    .frame(width: isPC ? 46 : 56, height: isPC ? 46 : 56)
+                                    .background(cardSurfaceColor, in: RoundedRectangle(cornerRadius: isPC ? 13 : 16, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: isPC ? 13 : 16, style: .continuous)
+                                            .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.6)
+                                    )
 
                                     Text(item.title)
                                         .font(.caption2.weight(.medium))
@@ -902,26 +924,41 @@ private struct StartPageView: View {
                                         .lineLimit(1)
                                 }
                             }
-                            .buttonStyle(NVSpringButtonStyle(scale: 0.9))
+                            .buttonStyle(NVSpringButtonStyle(scale: 0.92))
+                            .contextMenu {
+                                Button {
+                                    if let url = URL(string: item.urlString) {
+                                        let nt = appState.createNewTab(urlString: url.absoluteString, inBackground: false, isPrivate: tab.isPrivate)
+                                        webManager.load(url: url, in: nt.id)
+                                    }
+                                } label: {
+                                    Label(tr("open_in_new_tab"), systemImage: "plus.square.on.square")
+                                }
+                                Button(role: .destructive) {
+                                    appState.removeShortcut(id: item.id)
+                                } label: {
+                                    Label(tr("delete_favorite"), systemImage: "trash")
+                                }
+                            }
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 18)
                 }
 
-                // Unclipped Edge-to-Edge Quick Access Strip!
-                VStack(alignment: .leading, spacing: 6) {
+                // Zero-Shadow Clean Quick Access Strip (Zero Clipped Shadow!)
+                VStack(alignment: .leading, spacing: 8) {
                     Text(tr("quick_access"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, 18)
 
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
+                        HStack(spacing: 9) {
                             quickAccessPill(title: tr("bookmarks"), count: appState.bookmarks.count, icon: "book.fill") {
                                 appState.activeSheet = .bookmarks
                             }
                             quickAccessPill(title: tr("reading_list"), count: appState.readingList.count, icon: "eyeglasses") {
-                                appState.activeSheet = .reader
+                                appState.activeSheet = .bookmarks
                             }
                             quickAccessPill(title: tr("downloads"), count: appState.downloads.downloads.count, icon: "arrow.down.circle.fill") {
                                 appState.activeSheet = .downloads
@@ -936,19 +973,19 @@ private struct StartPageView: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 10)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 2)
                     }
                 }
 
-                // Recently Visited Card (with Real Favicons — eliminates empty Home feel!)
-                if !appState.history.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
+                // Recently Visited Card (Hidden in Private Tabs, Long-Press to Delete!)
+                if !tab.isPrivate && !appState.history.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text(tr("recently_visited"))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
                         VStack(spacing: 0) {
-                            ForEach(Array(appState.history.prefix(4).enumerated()), id: \.element.id) { idx, item in
+                            ForEach(Array(appState.history.prefix(5).enumerated()), id: \.element.id) { idx, item in
                                 Button {
                                     if let url = URL(string: item.urlString) {
                                         webManager.load(url: url, in: tab.id)
@@ -957,7 +994,7 @@ private struct StartPageView: View {
                                     HStack(spacing: 12) {
                                         WebsiteFaviconView(urlString: item.urlString, size: 22, tint: appState.settings.accent.color)
                                             .frame(width: 30, height: 30)
-                                            .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                            .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(item.title)
                                                 .font(.subheadline.weight(.medium))
@@ -975,21 +1012,46 @@ private struct StartPageView: View {
                                     }
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 10)
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                if idx < min(3, appState.history.count - 1) {
+                                .contextMenu {
+                                    Button {
+                                        if let url = URL(string: item.urlString) {
+                                            let nt = appState.createNewTab(urlString: url.absoluteString, inBackground: false, isPrivate: false)
+                                            webManager.load(url: url, in: nt.id)
+                                        }
+                                    } label: {
+                                        Label(tr("open_in_new_tab"), systemImage: "plus.square.on.square")
+                                    }
+                                    Button {
+                                        appState.copyToClipboard(item.urlString, sourceHost: URL(string: item.urlString)?.host ?? "")
+                                        appState.showToast(tr("copy_url"))
+                                    } label: {
+                                        Label(tr("copy_url"), systemImage: "doc.on.doc")
+                                    }
+                                    Button(role: .destructive) {
+                                        appState.removeHistoryItem(id: item.id)
+                                    } label: {
+                                        Label(tr("remove_from_recent"), systemImage: "trash")
+                                    }
+                                }
+
+                                if idx < min(4, appState.history.count - 1) {
                                     NVDivider().padding(.leading, 56)
                                 }
                             }
                         }
-                        .nvGlassCard(cornerRadius: 18)
+                        .background(cardSurfaceColor, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.6))
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 18)
                 }
             }
-            .padding(.bottom, 104)
+            .frame(maxWidth: isPC ? 740 : .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, isPC ? 36 : 104)
         }
-        // SAFE Custom Background via GeometryReader inside .background so it NEVER stretches layout width!
         .background {
             if let bg = appState.homeBackgroundImage {
                 GeometryReader { geo in
@@ -998,7 +1060,7 @@ private struct StartPageView: View {
                         .scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
-                        .overlay(Color(uiColor: .systemBackground).opacity(0.35))
+                        .overlay(Color(uiColor: .systemBackground).opacity(0.32))
                 }
                 .ignoresSafeArea()
             } else {
@@ -1041,7 +1103,7 @@ private struct StartPageView: View {
 
     private func quickAccessPill(title: String, count: Int?, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
                 Image(systemName: icon)
                     .font(.subheadline)
                     .foregroundStyle(appState.settings.accent.color)
@@ -1057,9 +1119,10 @@ private struct StartPageView: View {
                         .foregroundStyle(appState.settings.accent.color)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .nvGlassCapsule()
+            .padding(.horizontal, 13)
+            .padding(.vertical, 9)
+            .background(cardSurfaceColor, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
         }
         .buttonStyle(NVSpringButtonStyle(scale: 0.95))
     }

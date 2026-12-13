@@ -92,6 +92,9 @@ final class AppState: ObservableObject {
     @Published var activeSheet: ActiveSheet? = nil
     @Published var addressBarTargetTabID: UUID? = nil
     @Published var toastMessage: String?
+    @Published var appRestartToken: UUID = UUID()
+    @Published var isRestartingInterface: Bool = false
+    private let lastActiveKey = "com.nvirya.browser.lastBackgroundDate"
 
     // Convenience accessors mapped to unified activeCover / activeSheet
     var showTabSwitcher: Bool {
@@ -725,6 +728,61 @@ final class AppState: ObservableObject {
         }
         withAnimation(NVSpring.snappy) {
             activeRedirectPrompt = nil
+        }
+    }
+
+    // MARK: - Delete Recent / Shortcut + PC Mode Interface Restart + Auto-Spawn Start Page
+
+    func removeHistoryItem(id: UUID) {
+        withAnimation(NVSpring.snappy) {
+            history.removeAll { $0.id == id }
+        }
+        HapticsManager.shared.tap()
+        saveState()
+    }
+
+    func removeShortcut(id: UUID) {
+        withAnimation(NVSpring.snappy) {
+            shortcuts.removeAll { $0.id == id }
+        }
+        HapticsManager.shared.tap()
+        saveState()
+    }
+
+    func restartInterfaceForPCMode() {
+        activeSheet = nil
+        activeCover = nil
+        withAnimation(.easeInOut(duration: 0.18)) {
+            isRestartingInterface = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { [weak self] in
+            guard let self else { return }
+            self.appRestartToken = UUID()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                withAnimation(.easeOut(duration: 0.25)) {
+                    self.isRestartingInterface = false
+                }
+            }
+        }
+    }
+
+    func recordBackgroundTimestamp() {
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastActiveKey)
+    }
+
+    func spawnFreshStartPageIfIdleExceeded() {
+        let mins = settings.autoNewTabIntervalMinutes
+        guard mins > 0 else { return }
+        let last = UserDefaults.standard.double(forKey: lastActiveKey)
+        guard last > 0 else { return }
+        let elapsed = Date().timeIntervalSince1970 - last
+        if elapsed >= Double(mins * 60) {
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastActiveKey)
+            if activeTab?.isStartPage == false {
+                isSplitViewEnabled = false
+                expandedFloatingTabID = nil
+                _ = createNewTab(urlString: "", inBackground: false, isPrivate: false)
+            }
         }
     }
 }

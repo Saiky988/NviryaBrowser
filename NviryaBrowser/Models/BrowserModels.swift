@@ -523,6 +523,7 @@ struct BrowserSettings: Codable, Equatable {
     var redirectPromptEnabled: Bool = true
     var hasAcceptedOnboarding: Bool = false
     var siteZoomLevels: [String: Double] = [:]
+    var autoNewTabIntervalMinutes: Int = 30
 
     init() {}
 
@@ -567,6 +568,7 @@ struct BrowserSettings: Codable, Equatable {
         redirectPromptEnabled = try c.decodeIfPresent(Bool.self, forKey: .redirectPromptEnabled) ?? true
         hasAcceptedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasAcceptedOnboarding) ?? false
         siteZoomLevels = try c.decodeIfPresent([String: Double].self, forKey: .siteZoomLevels) ?? [:]
+        autoNewTabIntervalMinutes = try c.decodeIfPresent(Int.self, forKey: .autoNewTabIntervalMinutes) ?? 30
     }
 }
 

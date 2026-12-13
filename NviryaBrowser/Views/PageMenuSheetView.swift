@@ -1,13 +1,16 @@
 import SwiftUI
 
-/// Native Safari iOS 18-style Bottom Page Menu Sheet with integrated 50%–300% Zoom bar,
-/// solving the hard-to-tap "..." popover and menu scroll-reset bugs cleanly.
+/// Native Safari iOS 18-style Bottom Page Menu Sheet with animated `( 100% )` -> 1s -> `( a | A )`
+/// ±25% Zoom Pill (50%–300%), full PC Mode density support, and zero scroll-reset.
 struct PageMenuSheetView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var webManager: WebViewManager
     @Environment(\.dismiss) private var dismiss
 
     var onShare: ([Any]) -> Void = { _ in }
+
+    @State private var showZoomPercent: Bool = true
+    @State private var zoomFadeTask: Task<Void, Never>? = nil
 
     private var lang: AppLanguage { appState.settings.language }
     private func tr(_ key: String) -> String { L10n.t(key, lang: lang) }
@@ -19,7 +22,7 @@ struct PageMenuSheetView: View {
     var body: some View {
         NavigationStack {
             List {
-                // Header: Real Website Favicon + Title + Host
+                // Header: Real Website Favicon + Title + Host + Share
                 if let tab = activeTab {
                     Section {
                         HStack(spacing: 12) {
@@ -67,48 +70,71 @@ struct PageMenuSheetView: View {
                     }
                 }
 
-                // Safari iOS 18-style Page Zoom Pill Bar (50% - 300%)
+                // Animated Zoom Pill: Shows ( 100% ) on open/tap -> fades after 1s into ( a | A ), ±25% per tap
                 if let tab = activeTab, !tab.isStartPage {
                     Section(tr("page_zoom")) {
-                        HStack(spacing: 10) {
-                            Button {
-                                adjustZoom(by: -0.15, for: tab.id)
-                            } label: {
-                                Text("A")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 10)
-                                    .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            }
-                            .buttonStyle(NVSpringButtonStyle())
-                            .disabled(currentZoom <= 0.501)
+                        ZStack {
+                            // Split ( a | A ) Controls
+                            HStack(spacing: 0) {
+                                Button {
+                                    stepZoom(by: -0.25, for: tab.id)
+                                } label: {
+                                    Text("a")
+                                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(currentZoom <= 0.501 ? Color.secondary.opacity(0.35) : Color.primary)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(currentZoom <= 0.501)
 
-                            Button {
-                                let target = appState.settings.isDesktopWindowMode ? appState.settings.desktopPageZoom : 1.0
-                                webManager.setPageZoom(target, for: tab.id)
-                            } label: {
-                                Text("\(zoomPercent)%")
-                                    .font(.system(size: 16, weight: .bold).monospacedDigit())
-                                    .foregroundStyle(abs(currentZoom - 1.0) > 0.01 ? appState.settings.accent.color : Color.primary)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 10)
-                                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            }
-                            .buttonStyle(NVSpringButtonStyle())
+                                Rectangle()
+                                    .fill(Color.primary.opacity(0.14))
+                                    .frame(width: 1, height: 22)
 
-                            Button {
-                                adjustZoom(by: 0.15, for: tab.id)
-                            } label: {
-                                Text("A")
-                                    .font(.system(size: 20, weight: .semibold))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                                    .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                Button {
+                                    stepZoom(by: 0.25, for: tab.id)
+                                } label: {
+                                    Text("A")
+                                        .font(.system(size: 21, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(currentZoom >= 2.999 ? Color.secondary.opacity(0.35) : Color.primary)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(currentZoom >= 2.999)
                             }
-                            .buttonStyle(NVSpringButtonStyle())
-                            .disabled(currentZoom >= 2.999)
+                            .opacity(showZoomPercent ? 0 : 1)
+                            .allowsHitTesting(!showZoomPercent)
+
+                            // Centered ( 100% ) Indicator
+                            Text("\(zoomPercent)%")
+                                .font(.system(size: 17, weight: .bold, design: .rounded).monospacedDigit())
+                                .foregroundStyle(abs(currentZoom - 1.0) > 0.01 ? appState.settings.accent.color : Color.primary)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .contentShape(Rectangle())
+                                .opacity(showZoomPercent ? 1 : 0)
+                                .onTapGesture {
+                                    withAnimation(.easeInOut(duration: 0.24)) {
+                                        showZoomPercent = false
+                                    }
+                                }
+                                .allowsHitTesting(showZoomPercent)
                         }
-                        .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
+                        .frame(height: 44)
+                        .background(Color.secondary.opacity(0.11), in: Capsule())
+                        .onLongPressGesture {
+                            webManager.setPageZoom(1.0, for: tab.id)
+                            flashZoomPercentage()
+                            HapticsManager.shared.success()
+                        }
+                        .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
+                        .onAppear {
+                            flashZoomPercentage()
+                        }
+                        .onDisappear {
+                            zoomFadeTask?.cancel()
+                        }
                     }
                 }
 
@@ -213,6 +239,9 @@ struct PageMenuSheetView: View {
                         webManager.applyDesktopViewportScale(enabled: next, zoom: appState.settings.desktopPageZoom)
                         appState.saveState()
                         dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                            appState.restartInterfaceForPCMode()
+                        }
                     }
                 }
 
@@ -278,6 +307,31 @@ struct PageMenuSheetView: View {
         .presentationDragIndicator(.visible)
     }
 
+    private func stepZoom(by delta: Double, for tabID: UUID) {
+        // Snap cleanly to 25% increments between 50% and 300%
+        let raw = currentZoom + delta
+        let snapped = (raw * 4.0).rounded() / 4.0
+        let clamped = min(3.0, max(0.5, snapped))
+        webManager.setPageZoom(clamped, for: tabID)
+        flashZoomPercentage()
+    }
+
+    private func flashZoomPercentage() {
+        zoomFadeTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.20)) {
+            showZoomPercent = true
+        }
+        zoomFadeTask = Task {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                withAnimation(.easeInOut(duration: 0.30)) {
+                    showZoomPercent = false
+                }
+            }
+        }
+    }
+
     private func menuRow(icon: String, color: Color, title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
@@ -287,11 +341,6 @@ struct PageMenuSheetView: View {
                 Spacer()
             }
         }
-    }
-
-    private func adjustZoom(by delta: Double, for tabID: UUID) {
-        let next = min(3.0, max(0.5, currentZoom + delta))
-        webManager.setPageZoom(next, for: tabID)
     }
 
     private func openSheetAfterDismiss(_ sheet: AppState.ActiveSheet) {

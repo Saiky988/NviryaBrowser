@@ -163,7 +163,22 @@ enum L10n {
             "empty_downloads": "No Downloads Yet",
             "empty_bookmarks": "No Bookmarks Yet",
             "empty_history": "No Browsing History",
-            "empty_reading_list": "Reading List Empty"
+            "empty_reading_list": "Reading List Empty",
+            "auto_new_tab": "Auto New Start Page on Return",
+            "auto_new_tab_off": "Off",
+            "auto_new_tab_30": "After 30 min",
+            "auto_new_tab_45": "After 45 min",
+            "auto_new_tab_60": "After 60 min",
+            "pc_restart_title": "Restart Interface for PC Mode?",
+            "pc_restart_msg": "Applying full Native PC scale across Start Page, Menus, and Chrome works best with a quick interface reload.",
+            "pc_restart_now": "Restart Now",
+            "pc_restart_later": "Later",
+            "remove_from_recent": "Remove from Recent",
+            "open_in_new_tab": "Open in New Tab",
+            "delete_favorite": "Remove Favorite",
+            "privacy_short": "Privacy Notice",
+            "terms_short": "Terms of Use",
+            "welcome_ready": "You're all set!"
         ],
         "vi": [
             "search_placeholder": "Tìm kiếm hoặc nhập địa chỉ web",
@@ -286,7 +301,22 @@ enum L10n {
             "empty_downloads": "Chưa có tệp tải xuống",
             "empty_bookmarks": "Chưa có dấu trang nào",
             "empty_history": "Chưa có lịch sử duyệt web",
-            "empty_reading_list": "Danh sách đọc trống"
+            "empty_reading_list": "Danh sách đọc trống",
+            "auto_new_tab": "Tự tạo Trang chủ mới khi quay lại",
+            "auto_new_tab_off": "Tắt",
+            "auto_new_tab_30": "Sau 30 phút",
+            "auto_new_tab_45": "Sau 45 phút",
+            "auto_new_tab_60": "Sau 60 phút",
+            "pc_restart_title": "Khởi động lại giao diện cho Chế độ PC?",
+            "pc_restart_msg": "Thu nhỏ toàn bộ app sang chuẩn trình duyệt PC Native (Trang chủ, Menu, Thanh công cụ) cần làm mới giao diện ngay.",
+            "pc_restart_now": "Áp dụng ngay",
+            "pc_restart_later": "Để sau",
+            "remove_from_recent": "Xóa khỏi truy cập gần đây",
+            "open_in_new_tab": "Mở trong thẻ mới",
+            "delete_favorite": "Xóa mục yêu thích",
+            "privacy_short": "Quyền riêng tư",
+            "terms_short": "Điều khoản",
+            "welcome_ready": "Sẵn sàng duyệt web!"
         ],
         "zh": [
             "search_placeholder": "搜索或输入网址",
@@ -409,7 +439,22 @@ enum L10n {
             "empty_downloads": "暂无下载文件",
             "empty_bookmarks": "暂无书签",
             "empty_history": "暂无浏览历史",
-            "empty_reading_list": "阅读列表为空"
+            "empty_reading_list": "阅读列表为空",
+            "auto_new_tab": "返回时自动新建起始页",
+            "auto_new_tab_off": "关闭",
+            "auto_new_tab_30": "30 分钟后",
+            "auto_new_tab_45": "45 分钟后",
+            "auto_new_tab_60": "60 分钟后",
+            "pc_restart_title": "重启界面以应用 PC 模式？",
+            "pc_restart_msg": "将起始页、菜单与工具栏全面切换为原生 PC 比例需要快速刷新界面。",
+            "pc_restart_now": "立即应用",
+            "pc_restart_later": "稍后",
+            "remove_from_recent": "从最近访问中删除",
+            "open_in_new_tab": "在新标签页打开",
+            "delete_favorite": "删除收藏",
+            "privacy_short": "隐私声明",
+            "terms_short": "使用条款",
+            "welcome_ready": "准备就绪！"
         ]
     ]
 }

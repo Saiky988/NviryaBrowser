@@ -14,24 +14,31 @@ struct NviryaBrowserApp: App {
     @StateObject private var webManager = WebViewManager()
     @Environment(\.scenePhase) private var scenePhase
     @State private var showSplash: Bool = true
+    @State private var showOnboarding: Bool = false
 
     var body: some Scene {
         WindowGroup {
             ZStack {
                 MainBrowserView()
+                    .id(appState.appRestartToken)
                     .environmentObject(appState)
                     .environmentObject(webManager)
+                    .environment(\.dynamicTypeSize, appState.settings.isDesktopWindowMode ? .xSmall : .large)
 
-                if !showSplash && !appState.settings.hasAcceptedOnboarding {
-                    OnboardingView()
-                        .environmentObject(appState)
-                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                        .zIndex(900)
+                if showOnboarding {
+                    OnboardingView(onComplete: {
+                        withAnimation(.easeInOut(duration: 0.36)) {
+                            showOnboarding = false
+                        }
+                    })
+                    .environmentObject(appState)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    .zIndex(900)
                 }
 
-                if showSplash {
+                if showSplash || appState.isRestartingInterface {
                     NVSplashOverlayView()
-                        .transition(.opacity.combined(with: .scale(scale: 1.05)))
+                        .transition(.opacity.combined(with: .scale(scale: 1.04)))
                         .zIndex(999)
                 }
             }
@@ -43,9 +50,14 @@ struct NviryaBrowserApp: App {
                 if appState.settings.isDesktopWindowMode {
                     OrientationManager.applyDesktopMode(true)
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
-                    withAnimation(.easeOut(duration: 0.30)) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.50) {
+                    withAnimation(.easeOut(duration: 0.28)) {
                         showSplash = false
+                    }
+                    if !appState.settings.hasAcceptedOnboarding {
+                        withAnimation(NVSpring.smooth) {
+                            showOnboarding = true
+                        }
                     }
                 }
             }
@@ -54,6 +66,7 @@ struct NviryaBrowserApp: App {
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .background {
+                    appState.recordBackgroundTimestamp()
                     appState.saveState()
                     if appState.settings.lockPrivateTabsWithFaceID {
                         appState.privacy.lockPrivateBrowsing()
@@ -64,6 +77,8 @@ struct NviryaBrowserApp: App {
                             appState.history.removeAll()
                         }
                     }
+                } else if newPhase == .active {
+                    appState.spawnFreshStartPageIfIdleExceeded()
                 }
             }
         }

@@ -100,7 +100,7 @@ final class WebViewManager: NSObject, ObservableObject {
         wv.backgroundColor = .systemBackground
         if appState?.settings.isDesktopWindowMode == true {
             wv.customUserAgent = DevicePreset.macSafari.userAgent
-            wv.pageZoom = appState?.settings.desktopPageZoom ?? 0.72
+            wv.pageZoom = 1.0
         } else if let ua = tab.devicePreset.userAgent {
             wv.customUserAgent = ua
         }
@@ -193,16 +193,30 @@ final class WebViewManager: NSObject, ObservableObject {
     }
     func stopLoading() { activeWebView()?.stopLoading() }
 
+    /// Applies full-width responsive zoom (50% - 300%) using WebKit CSS zoom on <html>
+    /// while keeping WKWebView.pageZoom = 1.0 so iOS NEVER shrinks the layout box to the left
+    /// or leaves blank white space on the right side.
+    func applyCSSZoom(_ zoom: Double, to wv: WKWebView) {
+        let clamped = min(3.0, max(0.5, zoom))
+        if abs(wv.pageZoom - 1.0) > 0.001 {
+            wv.pageZoom = 1.0
+        }
+        let zStr = String(format: "%.2f", clamped)
+        let js = "(function(){var z=" + zStr + ";var h=document.documentElement;if(!h)return;if(Math.abs(z-1.0)<0.01){h.style.removeProperty('zoom');h.style.removeProperty('-webkit-text-size-adjust');}else{h.style.setProperty('zoom',String(z),'important');h.style.setProperty('-webkit-text-size-adjust','100%','important');}})();"
+        wv.evaluateJavaScript(js, completionHandler: nil)
+    }
+
     func applyDesktopViewportScale(enabled: Bool, zoom: Double) {
         let clamped = min(3.0, max(0.5, zoom))
         for (tabID, wv) in webViews {
             let tab = appState?.tabs.first(where: { $0.id == tabID })
+            wv.pageZoom = 1.0
             if enabled {
                 wv.customUserAgent = DevicePreset.macSafari.userAgent
-                wv.pageZoom = appState?.currentZoom(for: tab) ?? clamped
+                applyCSSZoom(appState?.currentZoom(for: tab) ?? clamped, to: wv)
             } else {
                 wv.customUserAgent = tab?.devicePreset.userAgent
-                wv.pageZoom = appState?.currentZoom(for: tab) ?? 1.0
+                applyCSSZoom(appState?.currentZoom(for: tab) ?? 1.0, to: wv)
             }
             wv.reload()
         }
@@ -212,7 +226,7 @@ final class WebViewManager: NSObject, ObservableObject {
         let clamped = min(3.0, max(0.5, zoom))
         appState?.setZoom(clamped, for: tabID)
         if let wv = webViews[tabID] {
-            wv.pageZoom = clamped
+            applyCSSZoom(clamped, to: wv)
         }
         HapticsManager.shared.select()
     }
@@ -639,9 +653,7 @@ extension WebViewManager: WKNavigationDelegate {
         let isPrivate = (tabObj?.isPrivate ?? false) || appState.isPrivateMode
         appState.recordHistory(title: title, urlString: urlStr, isPrivate: isPrivate)
         let targetZoom = appState.currentZoom(for: tabObj)
-        if abs(webView.pageZoom - targetZoom) > 0.01 {
-            webView.pageZoom = targetZoom
-        }
+        applyCSSZoom(targetZoom, to: webView)
 
         if appState.activeTabID == tabID {
             syncActiveState(for: tabID)

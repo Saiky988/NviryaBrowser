@@ -11,13 +11,14 @@ struct SettingsView: View {
     @State private var importConfigJSON: String = ""
     @State private var dohTestResult: String = ""
     @State private var isTestingDoH: Bool = false
+    @State private var showPCRestartAlert: Bool = false
 
     private var lang: AppLanguage { appState.settings.language }
     private func tr(_ key: String) -> String { L10n.t(key, lang: lang) }
 
     private var appVersionDisplay: String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.0"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "6"
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "7"
         return "\(short) (\(build))"
     }
 
@@ -80,6 +81,18 @@ struct SettingsView: View {
                         HStack(spacing: 12) {
                             NVSettingsIcon(symbol: "text.magnifyingglass", color: .teal)
                             Text(tr("search_suggestions"))
+                        }
+                    }
+
+                    Picker(selection: $appState.settings.autoNewTabIntervalMinutes) {
+                        Text(tr("auto_new_tab_off")).tag(0)
+                        Text(tr("auto_new_tab_30")).tag(30)
+                        Text(tr("auto_new_tab_45")).tag(45)
+                        Text(tr("auto_new_tab_60")).tag(60)
+                    } label: {
+                        HStack(spacing: 12) {
+                            NVSettingsIcon(symbol: "clock.badge.plus", color: .green)
+                            Text(tr("auto_new_tab"))
                         }
                     }
                 }
@@ -156,6 +169,7 @@ struct SettingsView: View {
                             OrientationManager.applyDesktopMode(newVal)
                             webManager.applyDesktopViewportScale(enabled: newVal, zoom: appState.settings.desktopPageZoom)
                             appState.saveState()
+                            showPCRestartAlert = true
                         }
                     )) {
                         HStack(spacing: 12) {
@@ -388,6 +402,17 @@ struct SettingsView: View {
                         appState.showToast("Start Page background updated")
                     }
                 }
+            }
+            .alert(tr("pc_restart_title"), isPresented: $showPCRestartAlert) {
+                Button(tr("pc_restart_now")) {
+                    dismiss()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        appState.restartInterfaceForPCMode()
+                    }
+                }
+                Button(tr("pc_restart_later"), role: .cancel) {}
+            } message: {
+                Text(tr("pc_restart_msg"))
             }
             .alert("Restore Portable Config", isPresented: $showImportConfigAlert) {
                 TextField("Paste exported JSON", text: $importConfigJSON)

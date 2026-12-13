@@ -1,74 +1,88 @@
 import SwiftUI
 
-// MARK: - First-Launch ChatGPT-Style Privacy & Terms Onboarding
+// MARK: - Flagship Apple-Native Privacy & Terms Onboarding (Smooth Animated Exit)
 
 struct OnboardingView: View {
     @EnvironmentObject var appState: AppState
+    var onComplete: () -> Void = {}
+
     @State private var showPrivacyDoc: Bool = false
     @State private var showTermsDoc: Bool = false
     @State private var appear: Bool = false
+    @State private var acceptedTransition: Bool = false
 
     private var lang: AppLanguage { appState.settings.language }
     private func tr(_ key: String) -> String { L10n.t(key, lang: lang) }
 
     var body: some View {
         ZStack {
-            Color(uiColor: .systemBackground)
+            // Subtle Apple-native grouped canvas with soft top accent aura
+            Color(uiColor: .systemGroupedBackground)
                 .ignoresSafeArea()
+
+            VStack {
+                RadialGradient(
+                    colors: [appState.settings.accent.color.opacity(0.16), .clear],
+                    center: .top,
+                    startRadius: 10,
+                    endRadius: 340
+                )
+                .frame(height: 320)
+                Spacer()
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
 
             VStack(spacing: 0) {
                 ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 26) {
-                        // Top Brand & Shield Emblem
-                        HStack(spacing: 14) {
+                    VStack(spacing: 22) {
+                        // Centered Flagship Emblem
+                        VStack(spacing: 12) {
                             Image("LaunchLogo")
                                 .resizable()
                                 .scaledToFit()
-                                .frame(width: 52, height: 52)
-                                .padding(6)
+                                .frame(width: 68, height: 68)
+                                .padding(10)
                                 .background(
                                     Color(uiColor: .secondarySystemGroupedBackground),
-                                    in: RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                    in: RoundedRectangle(cornerRadius: 22, style: .continuous)
                                 )
-                                .shadow(color: Color.black.opacity(0.08), radius: 8, y: 3)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
+                                )
+                                .shadow(color: Color.black.opacity(0.08), radius: 12, y: 5)
 
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Nvirya Browser")
-                                    .font(.headline)
-                                Text("Local-first · iOS Native")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                        }
-                        .padding(.top, 28)
-
-                        // Headline
-                        VStack(alignment: .leading, spacing: 10) {
                             Text(tr("onboarding_title"))
-                                .font(.system(size: 30, weight: .bold, design: .rounded))
+                                .font(.system(size: 27, weight: .bold, design: .rounded))
+                                .multilineTextAlignment(.center)
                                 .fixedSize(horizontal: false, vertical: true)
 
                             Text(tr("onboarding_subtitle"))
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
                                 .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 6)
                         }
+                        .padding(.top, 26)
 
-                        // 3 Structured Transparency Rows (ChatGPT-style clarity)
-                        VStack(spacing: 18) {
+                        // Crisp Elevated Feature Card (Pops cleanly on both Light & Dark mode)
+                        VStack(spacing: 0) {
                             onboardingRow(
                                 icon: "iphone.gen3",
                                 color: .blue,
                                 title: tr("onboarding_item1_title"),
                                 desc: tr("onboarding_item1_desc")
                             )
+                            NVDivider().padding(.leading, 62)
                             onboardingRow(
                                 icon: "globe.badge.chevron.backward",
                                 color: .orange,
                                 title: tr("onboarding_item2_title"),
                                 desc: tr("onboarding_item2_desc")
                             )
+                            NVDivider().padding(.leading, 62)
                             onboardingRow(
                                 icon: "shield.checkered",
                                 color: .green,
@@ -76,29 +90,28 @@ struct OnboardingView: View {
                                 desc: tr("onboarding_item3_desc")
                             )
                         }
-                        .padding(18)
                         .background(
                             Color(uiColor: .secondarySystemGroupedBackground),
                             in: RoundedRectangle(cornerRadius: 20, style: .continuous)
                         )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.6)
+                        )
 
-                        // Direct Document Cards
+                        // Clean Untruncated Legal Pill Links
                         HStack(spacing: 10) {
                             Button {
                                 showPrivacyDoc = true
                                 HapticsManager.shared.tap()
                             } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "hand.raised.fill")
-                                        .font(.caption.weight(.semibold))
-                                    Text(tr("privacy_notice"))
-                                        .font(.caption.weight(.semibold))
-                                        .lineLimit(1)
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 11)
-                                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .foregroundStyle(.primary)
+                                Label(tr("privacy_short"), systemImage: "hand.raised.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 11)
+                                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                                    .foregroundStyle(.primary)
                             }
                             .buttonStyle(NVSpringButtonStyle())
 
@@ -106,54 +119,65 @@ struct OnboardingView: View {
                                 showTermsDoc = true
                                 HapticsManager.shared.tap()
                             } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "doc.text.fill")
-                                        .font(.caption.weight(.semibold))
-                                    Text(tr("terms_of_use"))
-                                        .font(.caption.weight(.semibold))
-                                        .lineLimit(1)
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 11)
-                                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .foregroundStyle(.primary)
+                                Label(tr("terms_short"), systemImage: "doc.text.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 11)
+                                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                                    .foregroundStyle(.primary)
                             }
                             .buttonStyle(NVSpringButtonStyle())
                         }
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 24)
-                    .opacity(appear ? 1 : 0)
-                    .offset(y: appear ? 0 : 14)
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 22)
+                    .opacity(appear ? (acceptedTransition ? 0.35 : 1) : 0)
+                    .scaleEffect(appear ? (acceptedTransition ? 0.96 : 1) : 0.95)
+                    .offset(y: appear ? 0 : 16)
                 }
 
-                // Bottom Sticky CTA
-                VStack(spacing: 12) {
-                    Text("\(tr("onboarding_legal_prefix")) \(tr("privacy_notice")) & \(tr("terms_of_use")).")
+                // Bottom Sticky CTA with Checkmark Morph Animation
+                VStack(spacing: 10) {
+                    Text("\(tr("onboarding_legal_prefix")) \(tr("privacy_short")) & \(tr("terms_short")).")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal, 16)
 
                     Button {
+                        guard !acceptedTransition else { return }
+                        HapticsManager.shared.success()
                         withAnimation(NVSpring.bouncy) {
+                            acceptedTransition = true
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) {
                             appState.settings.hasAcceptedOnboarding = true
                             appState.saveState()
+                            onComplete()
                         }
-                        HapticsManager.shared.success()
                     } label: {
-                        Text(tr("onboarding_accept"))
-                            .font(.headline)
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 16)
-                            .background(appState.settings.accent.color, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        HStack(spacing: 8) {
+                            if acceptedTransition {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.headline)
+                                    .transition(.scale.combined(with: .opacity))
+                            }
+                            Text(acceptedTransition ? tr("welcome_ready") : tr("onboarding_accept"))
+                                .font(.headline)
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                        .background(
+                            acceptedTransition ? Color.green : appState.settings.accent.color,
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        )
                     }
                     .buttonStyle(NVSpringButtonStyle(scale: 0.96))
                 }
-                .padding(.horizontal, 24)
-                .padding(.top, 10)
-                .padding(.bottom, 20)
+                .padding(.horizontal, 22)
+                .padding(.top, 12)
+                .padding(.bottom, 18)
                 .background(.ultraThinMaterial)
             }
         }
@@ -173,7 +197,7 @@ struct OnboardingView: View {
     private func onboardingRow(icon: String, color: Color, title: String, desc: String) -> some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 34, height: 34)
                 .background(color, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -186,7 +210,10 @@ struct OnboardingView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
     }
 }
 
