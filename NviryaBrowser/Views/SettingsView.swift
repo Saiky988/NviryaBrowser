@@ -18,7 +18,7 @@ struct SettingsView: View {
 
     private var appVersionDisplay: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "11"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "12"
         return "\(short) (\(build))"
     }
 
@@ -290,6 +290,22 @@ struct SettingsView: View {
                         HStack(spacing: 12) {
                             NVSettingsIcon(symbol: "internaldrive.fill", color: .cyan)
                             Text(tr("cache_data_nav"))
+                        }
+                    }
+
+                    NavigationLink {
+                        UserscriptManagerView(isEmbeddedInNavigation: true)
+                    } label: {
+                        HStack(spacing: 12) {
+                            NVSettingsIcon(symbol: "scroll.fill", color: .indigo)
+                            Text(tr("userscripts_nav"))
+                            Spacer()
+                            let activeCount = appState.userscripts.filter { $0.isEnabled }.count
+                            if activeCount > 0 {
+                                Text("\(activeCount)")
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     Toggle(isOn: $appState.settings.redirectPromptEnabled) {
@@ -603,12 +619,16 @@ struct CacheDataManagerView: View {
         }
         let nonZero = entries.filter { $0.val > 0 }
         guard !nonZero.isEmpty else { return [] }
-        let total = CGFloat(nonZero.reduce(Int64(0)) { $0 + $1.val })
+        let rawTotal = CGFloat(nonZero.reduce(Int64(0)) { $0 + $1.val })
+        let minVisualFrac: CGFloat = 0.012
+        let rawFracs = nonZero.map { max(minVisualFrac, CGFloat($0.val) / rawTotal) }
+        let normSum = rawFracs.reduce(0, +)
+        let gap: CGFloat = nonZero.count > 1 ? 0.005 : 0
+
         var cursor: CGFloat = 0
-        let gap: CGFloat = nonZero.count > 1 ? 0.012 : 0
         var result: [DonutSlice] = []
-        for item in nonZero {
-            let frac = max(0.025, CGFloat(item.val) / total)
+        for (idx, item) in nonZero.enumerated() {
+            let frac = rawFracs[idx] / max(0.001, normSum)
             let s = cursor + gap / 2
             let e = min(1.0, cursor + frac - gap / 2)
             if e > s {
@@ -627,25 +647,26 @@ struct CacheDataManagerView: View {
                     ZStack {
                         // Subtle track ring
                         Circle()
-                            .stroke(Color.secondary.opacity(0.14), lineWidth: 22)
-                            .frame(width: 176, height: 176)
+                            .stroke(Color.secondary.opacity(0.12), lineWidth: 20)
+                            .frame(width: 184, height: 184)
 
-                        // Animated colored slices
+                        // Precision geometric slices (lineCap: .butt prevents small-slice bulbous overlap!)
                         ForEach(donutSlices) { slice in
+                            let isSelectedSlice = (highlightedCategory == slice.category && highlightedCategory != nil)
                             let isHighlighted = (highlightedCategory == nil) || (highlightedCategory == slice.category)
                             Circle()
                                 .trim(from: slice.start, to: chartAnimated ? slice.end : slice.start)
                                 .stroke(
                                     slice.color,
                                     style: StrokeStyle(
-                                        lineWidth: highlightedCategory == slice.category && highlightedCategory != nil ? 26 : 22,
-                                        lineCap: .round
+                                        lineWidth: isSelectedSlice ? 25 : 20,
+                                        lineCap: .butt
                                     )
                                 )
                                 .rotationEffect(.degrees(-90))
-                                .frame(width: 176, height: 176)
-                                .opacity(isHighlighted ? 1.0 : 0.28)
-                                .animation(.spring(response: 0.55, dampingFraction: 0.82), value: chartAnimated)
+                                .frame(width: 184, height: 184)
+                                .opacity(isHighlighted ? 1.0 : 0.26)
+                                .animation(.spring(response: 0.55, dampingFraction: 0.84), value: chartAnimated)
                                 .animation(NVSpring.snappy, value: highlightedCategory)
                         }
 
@@ -728,12 +749,8 @@ struct CacheDataManagerView: View {
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 21))
-                                .foregroundStyle(isChecked ? cat.color : Color.secondary.opacity(0.45))
-
-                            Circle()
-                                .fill(cat.color)
-                                .frame(width: 10, height: 10)
+                                .font(.system(size: 22, weight: .semibold))
+                                .foregroundStyle(isChecked ? cat.color : cat.color.opacity(0.55))
 
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(label(for: cat))
@@ -766,9 +783,8 @@ struct CacheDataManagerView: View {
                 // Downloads Readout Row (not auto-wiped to protect user files)
                 HStack(spacing: 12) {
                     Image(systemName: "arrow.down.circle.fill")
-                        .font(.system(size: 20))
+                        .font(.system(size: 22))
                         .foregroundStyle(.green)
-                    Circle().fill(Color.green).frame(width: 10, height: 10)
                     Text(tr("cache_downloads_size"))
                         .font(.subheadline.weight(.medium))
                     Spacer()
@@ -866,8 +882,11 @@ struct CacheDataManagerView: View {
     }
 
     private func clearSelectedCategories() async {
-        if selectedCategories.contains(.webCache) || selectedCategories.contains(.appCache) {
+        if selectedCategories.contains(.webCache) {
             await appState.privacy.clearCacheOnly()
+        }
+        if selectedCategories.contains(.appCache) {
+            await appState.privacy.clearAppCacheOnly()
             webManager.thumbnails.removeAll()
         }
         if selectedCategories.contains(.cookies) {

@@ -199,17 +199,40 @@ private struct BrowserCanvasView: View {
         return Color(uiColor: .systemBackground)
     }
 
+    private var bottomChromeBackgroundColor: Color {
+        if isOnWebPage, let uiColor = webManager.activePageBottomColor ?? webManager.activePageThemeColor {
+            return Color(uiColor: uiColor)
+        }
+        if appState.activeTab?.isStartPage == true {
+            return Color(uiColor: .systemGroupedBackground)
+        }
+        return Color(uiColor: .systemBackground)
+    }
+
     private var chromeColorScheme: ColorScheme? {
         guard isOnWebPage, let isDark = webManager.activePageIsDark else { return nil }
         return isDark ? .dark : .light
     }
 
+    private var bottomChromeColorScheme: ColorScheme? {
+        guard isOnWebPage, let isDark = webManager.activePageBottomIsDark ?? webManager.activePageIsDark else { return nil }
+        return isDark ? .dark : .light
+    }
+
+    private var hasBottomDockedBar: Bool {
+        !appState.settings.isDesktopWindowMode && appState.settings.toolbarPosition == .bottom && !appState.isSplitViewEnabled && !webManager.isElementPickerActive
+    }
+
     var body: some View {
         ZStack {
-            // Full-bleed edge-to-edge safe-zone fill (top notch + bottom home indicator + landscape edges)
-            chromeBackgroundColor
-                .ignoresSafeArea()
-                .animation(.easeInOut(duration: 0.22), value: webManager.activePageThemeColor)
+            // Full-bleed edge-to-edge safe-zone fill: top half matches webpage top, bottom half matches webpage bottom
+            VStack(spacing: 0) {
+                chromeBackgroundColor
+                bottomChromeBackgroundColor
+            }
+            .ignoresSafeArea()
+            .animation(.easeInOut(duration: 0.22), value: webManager.activePageThemeColor)
+            .animation(.easeInOut(duration: 0.22), value: webManager.activePageBottomColor)
 
             // Hidden Live Background Tab Host (keeps up to maxBackgroundActiveTabs mounted for YouTube audio & countdown timers)
             if appState.settings.backgroundKeepAliveEnabled {
@@ -248,6 +271,7 @@ private struct BrowserCanvasView: View {
                         SplitViewWorkspaceView(primary: primary, secondary: secondary)
                     } else if let active = appState.activeTab {
                         TabContentSlotView(tab: active)
+                            .ignoresSafeArea(edges: hasBottomDockedBar ? [] : .bottom)
                     }
 
                     if webManager.isLoading && webManager.estimatedProgress < 1.0 && !appState.isSplitViewEnabled {
@@ -267,18 +291,18 @@ private struct BrowserCanvasView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 // 3. Bottom Chrome — True Docked Bar BELOW WebView (ZERO overlap with website bottom hotbars!)
-                if !appState.settings.isDesktopWindowMode && appState.settings.toolbarPosition == .bottom && !appState.isSplitViewEnabled && !webManager.isElementPickerActive {
+                if hasBottomDockedBar {
                     if webManager.isToolbarHiddenByScroll && appState.activeTab?.isStartPage == false {
-                        BottomCompactDomainFooterView(backgroundColor: chromeBackgroundColor)
-                            .environment(\.colorScheme, chromeColorScheme ?? currentColorScheme)
+                        BottomCompactDomainFooterView(backgroundColor: bottomChromeBackgroundColor)
+                            .environment(\.colorScheme, bottomChromeColorScheme ?? currentColorScheme)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
                         UnifiedCompactBarView(onShare: onShare)
                             .padding(.top, 8)
                             .padding(.bottom, 6)
-                            .background(chromeBackgroundColor.ignoresSafeArea(edges: .bottom))
+                            .background(bottomChromeBackgroundColor.ignoresSafeArea(edges: .bottom))
                             .overlay(alignment: .top) { NVDivider() }
-                            .environment(\.colorScheme, chromeColorScheme ?? currentColorScheme)
+                            .environment(\.colorScheme, bottomChromeColorScheme ?? currentColorScheme)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }

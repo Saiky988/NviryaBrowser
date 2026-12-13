@@ -277,75 +277,308 @@ struct SiteProfilesView: View {
 
 struct UserscriptManagerView: View {
     @EnvironmentObject var appState: AppState
+    @EnvironmentObject var webManager: WebViewManager
     @Environment(\.dismiss) private var dismiss
 
-    @State private var showAddSheet: Bool = false
+    var isEmbeddedInNavigation: Bool = false
+
+    @State private var showEditorSheet: Bool = false
+    @State private var editingScriptID: UUID? = nil
     @State private var name: String = ""
-    @State private var matchPattern: String = "*"
-    @State private var code: String = "// Custom userscript\nconsole.log('Nvirya userscript active');"
+    @State private var matchPattern: String = "*://*/*"
+    @State private var code: String = "// ==UserScript==\n// @name         Custom Script\n// @match        *://*/*\n// ==/UserScript==\n\nconsole.log('Nvirya userscript active');"
     @State private var atStart: Bool = false
 
+    @State private var showImportURLAlert: Bool = false
+    @State private var importURLString: String = ""
+    @State private var isImportingURL: Bool = false
+
+    private var lang: AppLanguage { appState.settings.language }
+    private func tr(_ key: String) -> String { L10n.t(key, lang: lang) }
+
     var body: some View {
-        NavigationStack {
-            List {
-                if appState.userscripts.isEmpty {
-                    ContentUnavailableView("No Userscripts", systemImage: "scroll", description: Text("Tap + to add a custom userscript injected automatically into pages."))
-                } else {
-                    ForEach($appState.userscripts) { $script in
-                        Toggle(isOn: $script.isEnabled) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(script.name).font(.subheadline.weight(.semibold))
-                                Text("Match: \(script.matchPattern) · \(script.runAtDocumentStart ? "document-start" : "document-end")")
-                                    .font(.caption2).foregroundStyle(.secondary)
-                            }
-                        }
-                        .onChange(of: script.isEnabled) { _, _ in appState.saveState() }
-                    }
-                    .onDelete { offsets in
-                        appState.userscripts.remove(atOffsets: offsets)
-                        appState.saveState()
-                    }
-                }
-            }
-            .navigationTitle("Userscripts")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { showAddSheet = true } label: { Image(systemName: "plus") }
-                }
-                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
-            }
-            .sheet(isPresented: $showAddSheet) {
+        Group {
+            if isEmbeddedInNavigation {
+                contentList
+            } else {
                 NavigationStack {
-                    Form {
-                        TextField("Script Name", text: $name)
-                        TextField("Match Pattern (* or domain)", text: $matchPattern)
+                    contentList
+                }
+            }
+        }
+        .sheet(isPresented: $showEditorSheet) {
+            NavigationStack {
+                Form {
+                    Section {
+                        TextField(tr("userscript_name"), text: $name)
+                        TextField(tr("userscript_match"), text: $matchPattern)
                             .textInputAutocapitalization(.never)
-                        Toggle("Run at document-start", isOn: $atStart)
-                        Section("JavaScript Code") {
-                            TextEditor(text: $code)
-                                .font(.caption.monospaced())
-                                .frame(minHeight: 160)
-                        }
+                            .autocorrectionDisabled()
+                        Toggle(tr("userscript_run_start"), isOn: $atStart)
                     }
-                    .navigationTitle("New Userscript")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) { Button("Cancel") { showAddSheet = false } }
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("Save") {
-                                guard !name.isEmpty else { return }
-                                appState.userscripts.append(UserscriptItem(name: name, matchPattern: matchPattern, code: code, runAtDocumentStart: atStart))
-                                appState.saveState()
-                                name = ""
-                                showAddSheet = false
-                            }
-                            .fontWeight(.semibold)
+                    Section(tr("userscript_code")) {
+                        TextEditor(text: $code)
+                            .font(.system(.caption, design: .monospaced))
+                            .frame(minHeight: 220)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+                }
+                .navigationTitle(editingScriptID == nil ? tr("userscript_new") : tr("userscript_edit"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(tr("cancel")) { showEditorSheet = false }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(tr("save")) {
+                            saveEditorScript()
                         }
+                        .fontWeight(.semibold)
+                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
             }
         }
+        .alert(tr("userscript_import_url"), isPresented: $showImportURLAlert) {
+            TextField("https://.../script.user.js", text: $importURLString)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button(tr("cancel"), role: .cancel) {}
+            Button(tr("userscript_import_btn")) {
+                Task { await importScriptFromURL(importURLString) }
+            }
+        } message: {
+            Text(tr("userscript_import_url_desc"))
+        }
+    }
+
+    private var contentList: some View {
+        List {
+            Section {
+                HStack(spacing: 10) {
+                    Image(systemName: "sparkles.rectangle.stack.fill")
+                        .font(.title3)
+                        .foregroundStyle(.indigo)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tr("userscript_gm_title"))
+                            .font(.subheadline.weight(.semibold))
+                        Text(tr("userscript_gm_desc"))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            if isImportingURL {
+                Section {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text(tr("userscript_importing"))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            if appState.userscripts.isEmpty {
+                Section {
+                    ContentUnavailableView(
+                        tr("userscript_empty_title"),
+                        systemImage: "scroll",
+                        description: Text(tr("userscript_empty_desc"))
+                    )
+                    .listRowBackground(Color.clear)
+                }
+            } else {
+                Section(tr("userscripts_nav")) {
+                    ForEach($appState.userscripts) { $script in
+                        HStack(spacing: 12) {
+                            Button {
+                                openEditor(for: script)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(script.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Text("\(script.matchPattern) · \(script.runAtDocumentStart ? "document-start" : "document-end")")
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            Toggle("", isOn: $script.isEnabled)
+                                .labelsHidden()
+                                .onChange(of: script.isEnabled) { _, _ in
+                                    appState.saveState()
+                                    webManager.syncUserscriptsToOpenTabs()
+                                }
+                        }
+                    }
+                    .onDelete { offsets in
+                        appState.userscripts.remove(atOffsets: offsets)
+                        appState.saveState()
+                        webManager.syncUserscriptsToOpenTabs()
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(tr("userscripts_nav"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        openNewEditor()
+                    } label: {
+                        Label(tr("userscript_new"), systemImage: "square.and.pencil")
+                    }
+                    Button {
+                        importURLString = ""
+                        showImportURLAlert = true
+                    } label: {
+                        Label(tr("userscript_import_url"), systemImage: "link.badge.plus")
+                    }
+                    Button {
+                        importFromClipboard()
+                    } label: {
+                        Label(tr("userscript_import_clip"), systemImage: "doc.on.clipboard")
+                    }
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.title3)
+                }
+            }
+            if !isEmbeddedInNavigation {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(tr("done")) { dismiss() }
+                        .fontWeight(.semibold)
+                }
+            }
+        }
+    }
+
+    private func openNewEditor() {
+        editingScriptID = nil
+        name = ""
+        matchPattern = "*://*/*"
+        code = "// ==UserScript==\n// @name         Custom Script\n// @match        *://*/*\n// ==/UserScript==\n\nconsole.log('Nvirya userscript active');"
+        atStart = false
+        showEditorSheet = true
+    }
+
+    private func openEditor(for script: UserscriptItem) {
+        editingScriptID = script.id
+        name = script.name
+        matchPattern = script.matchPattern
+        code = script.code
+        atStart = script.runAtDocumentStart
+        showEditorSheet = true
+    }
+
+    private func saveEditorScript() {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPattern = matchPattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalPattern = trimmedPattern.isEmpty ? "*://*/*" : trimmedPattern
+        if let id = editingScriptID,
+           let idx = appState.userscripts.firstIndex(where: { $0.id == id }) {
+            appState.userscripts[idx].name = trimmedName
+            appState.userscripts[idx].matchPattern = finalPattern
+            appState.userscripts[idx].code = code
+            appState.userscripts[idx].runAtDocumentStart = atStart
+        } else {
+            appState.userscripts.append(
+                UserscriptItem(name: trimmedName, matchPattern: finalPattern, code: code, runAtDocumentStart: atStart, isEnabled: true)
+            )
+        }
+        appState.saveState()
+        webManager.syncUserscriptsToOpenTabs()
+        HapticsManager.shared.success()
+        showEditorSheet = false
+    }
+
+    private func importFromClipboard() {
+        guard let raw = UIPasteboard.general.string,
+              !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            appState.showToast(tr("userscript_clip_empty"))
+            return
+        }
+        let parsed = Self.parseUserscriptMetadata(from: raw, fallbackName: "Clipboard Script")
+        appState.userscripts.append(parsed)
+        appState.saveState()
+        webManager.syncUserscriptsToOpenTabs()
+        HapticsManager.shared.success()
+        appState.showToast("\(tr("userscript_installed")): \(parsed.name)")
+    }
+
+    private func importScriptFromURL(_ rawURL: String) async {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            appState.showToast(tr("userscript_import_failed"))
+            return
+        }
+        isImportingURL = true
+        defer { isImportingURL = false }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            guard let http = response as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  let scriptText = String(data: data, encoding: .utf8),
+                  !scriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                appState.showToast(tr("userscript_import_failed"))
+                return
+            }
+            let fallback = url.deletingPathExtension().lastPathComponent
+            let parsed = Self.parseUserscriptMetadata(from: scriptText, fallbackName: fallback.isEmpty ? "Remote Script" : fallback)
+            appState.userscripts.append(parsed)
+            appState.saveState()
+            webManager.syncUserscriptsToOpenTabs()
+            HapticsManager.shared.success()
+            appState.showToast("\(tr("userscript_installed")): \(parsed.name)")
+        } catch {
+            appState.showToast(tr("userscript_import_failed"))
+        }
+    }
+
+    /// Parses standard `// ==UserScript==` header fields (`@name`, `@match`, `@include`, `@run-at`).
+    private static func parseUserscriptMetadata(from source: String, fallbackName: String) -> UserscriptItem {
+        var scriptName = fallbackName
+        var matches: [String] = []
+        var runAtStart = false
+
+        let lines = source.components(separatedBy: .newlines)
+        var inHeader = false
+        for line in lines.prefix(120) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.contains("==UserScript==") { inHeader = true; continue }
+            if trimmed.contains("==/UserScript==") { break }
+            guard inHeader, trimmed.hasPrefix("//") else { continue }
+            let body = trimmed.dropFirst(2).trimmingCharacters(in: .whitespaces)
+            if body.hasPrefix("@name ") || body.hasPrefix("@name\t") {
+                let val = body.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                if !val.isEmpty { scriptName = val }
+            } else if body.hasPrefix("@match ") || body.hasPrefix("@match\t") {
+                let val = body.dropFirst(6).trimmingCharacters(in: .whitespaces)
+                if !val.isEmpty { matches.append(val) }
+            } else if body.hasPrefix("@include ") || body.hasPrefix("@include\t") {
+                let val = body.dropFirst(8).trimmingCharacters(in: .whitespaces)
+                if !val.isEmpty { matches.append(val) }
+            } else if body.hasPrefix("@run-at ") || body.hasPrefix("@run-at\t") {
+                let val = body.dropFirst(7).trimmingCharacters(in: .whitespaces).lowercased()
+                if val.contains("start") { runAtStart = true }
+            }
+        }
+        let patternStr = matches.isEmpty ? "*://*/*" : matches.joined(separator: ", ")
+        return UserscriptItem(name: scriptName, matchPattern: patternStr, code: source, runAtDocumentStart: runAtStart, isEnabled: true)
     }
 }
 

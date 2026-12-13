@@ -88,7 +88,24 @@ final class PrivacyManager: ObservableObject {
         let libraryURL = fm.urls(for: .libraryDirectory, in: .userDomainMask).first
         let docsURL = fm.urls(for: .documentDirectory, in: .userDomainMask).first
 
-        let cachesDirSize = cachesURL.map { Self.directorySize(at: $0) } ?? 0
+        var webkitSubCacheBytes: Int64 = 0
+        var appOnlyCacheBytes: Int64 = 0
+        if let cachesURL,
+           let items = try? fm.contentsOfDirectory(at: cachesURL, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey], options: []) {
+            for item in items {
+                let lower = item.lastPathComponent.lowercased()
+                let isDir = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                let sz: Int64 = isDir
+                    ? Self.directorySize(at: item)
+                    : Int64((try? item.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                if lower.contains("webkit") || lower.contains("urlcache") || lower.contains("fscacheddata") || lower.contains("nsurlsession") {
+                    webkitSubCacheBytes += sz
+                } else {
+                    appOnlyCacheBytes += sz
+                }
+            }
+        }
+        let tempDirBytes = Self.directorySize(at: fm.temporaryDirectory)
         let webkitRoot = libraryURL?.appendingPathComponent("WebKit")
         let webkitWebsiteData = webkitRoot.map { Self.directorySize(at: $0.appendingPathComponent("WebsiteData")) } ?? 0
         let webkitTotal = webkitRoot.map { Self.directorySize(at: $0) } ?? 0
@@ -96,9 +113,9 @@ final class PrivacyManager: ObservableObject {
         let downloadsSize = docsURL.map { Self.directorySize(at: $0.appendingPathComponent("Downloads")) } ?? 0
         let prefsSize = libraryURL.map { Self.directorySize(at: $0.appendingPathComponent("Preferences")) } ?? 0
 
-        let webCache = max(urlCacheBytes, max(0, webkitTotal - webkitWebsiteData))
+        let webCache = max(urlCacheBytes, webkitSubCacheBytes) + max(0, webkitTotal - webkitWebsiteData)
         let siteData = webkitWebsiteData + cookiesSize
-        let appCache = cachesDirSize
+        let appCache = appOnlyCacheBytes + tempDirBytes
 
         return StorageBreakdown(
             webCacheBytes: webCache,
@@ -120,6 +137,25 @@ final class PrivacyManager: ObservableObject {
         ]
         await store.removeData(ofTypes: cacheTypes, modifiedSince: .distantPast)
         URLCache.shared.removeAllCachedResponses()
+        HapticsManager.shared.success()
+    }
+
+    func clearAppCacheOnly() async {
+        let fm = FileManager.default
+        if let cachesURL = fm.urls(for: .cachesDirectory, in: .userDomainMask).first,
+           let items = try? fm.contentsOfDirectory(at: cachesURL, includingPropertiesForKeys: nil, options: []) {
+            for item in items {
+                let lower = item.lastPathComponent.lowercased()
+                if !(lower.contains("webkit") || lower.contains("urlcache") || lower.contains("fscacheddata") || lower.contains("nsurlsession")) {
+                    try? fm.removeItem(at: item)
+                }
+            }
+        }
+        if let tempItems = try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: nil, options: []) {
+            for item in tempItems {
+                try? fm.removeItem(at: item)
+            }
+        }
         HapticsManager.shared.success()
     }
 

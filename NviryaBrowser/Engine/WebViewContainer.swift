@@ -13,9 +13,17 @@ final class WebViewManager: NSObject, ObservableObject {
     // Per-tab WebViews & Live Thumbnails (#3)
     private var webViews: [UUID: WKWebView] = [:]
     private var tabThemeColors: [UUID: UIColor] = [:]
+    private var tabBottomThemeColors: [UUID: UIColor] = [:]
     @Published var thumbnails: [UUID: UIImage] = [:]
     @Published var activePageThemeColor: UIColor? = nil
     @Published var activePageIsDark: Bool? = nil
+    @Published var activePageBottomColor: UIColor? = nil
+    @Published var activePageBottomIsDark: Bool? = nil
+
+    // Lazy Background Audio Session Tracking (never hijacks external audio until web media plays!)
+    @Published var hasActiveWebMediaPlayback: Bool = false
+    private var playingMediaTabIDs: Set<UUID> = []
+    private var audioSessionActivatedForMedia: Bool = false
 
     // Active WebView Reactive State
     @Published var canGoBack: Bool = false
@@ -102,22 +110,62 @@ final class WebViewManager: NSObject, ObservableObject {
         window.addEventListener('blur', blockWhenKeepAlive, true);
         window.addEventListener('pagehide', blockWhenKeepAlive, true);
 
+        function notifyMediaState(isPlaying) {
+            try {
+                if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.nviryaBridge) {
+                    window.webkit.messageHandlers.nviryaBridge.postMessage({
+                        type: 'mediaPlaybackState',
+                        payload: { playing: !!isPlaying, title: String(document.title || '') },
+                        url: String(location.href || ''),
+                        ts: Date.now()
+                    });
+                }
+            } catch (_) {}
+        }
+
+        function hasAnyAudiblePlayingMedia() {
+            var nodes = document.querySelectorAll('video, audio');
+            for (var i = 0; i < nodes.length; i++) {
+                var m = nodes[i];
+                if (!m.paused && !m.ended && !m.muted && m.volume > 0) return true;
+            }
+            return false;
+        }
+
         document.addEventListener('play', function(e) {
             if (e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
                 window.__nviryaLastMedia = e.target;
                 window.__nviryaWasPlaying = true;
                 e.target.setAttribute('data-nvirya-playing', '1');
+                if (!e.target.muted && e.target.volume > 0) {
+                    notifyMediaState(true);
+                }
             }
         }, true);
 
-        document.addEventListener('pause', function(e) {
+        document.addEventListener('volumechange', function(e) {
+            if (e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
+                if (!e.target.paused && !e.target.ended && !e.target.muted && e.target.volume > 0) {
+                    notifyMediaState(true);
+                } else if (!hasAnyAudiblePlayingMedia()) {
+                    notifyMediaState(false);
+                }
+            }
+        }, true);
+
+        var onMediaStopped = function(e) {
             if (e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
                 if (!window.__nviryaBackgrounding) {
                     window.__nviryaWasPlaying = false;
                     e.target.removeAttribute('data-nvirya-playing');
+                    setTimeout(function() {
+                        if (!hasAnyAudiblePlayingMedia()) notifyMediaState(false);
+                    }, 120);
                 }
             }
-        }, true);
+        };
+        document.addEventListener('pause', onMediaStopped, true);
+        document.addEventListener('ended', onMediaStopped, true);
 
         window.__nviryaResumeBackgroundMedia = function() {
             if (!window.__nviryaKeepAlive) return false;
@@ -154,20 +202,39 @@ final class WebViewManager: NSObject, ObservableObject {
 
     private var remoteCommandsRegistered: Bool = false
 
+    /// Passive configuration: NEVER activates `.playback` or hijacks Spotify/Apple Music on launch.
+    /// Audio session is only activated lazily when a tab actually begins playing audible web media.
     func configureAudioSessionForBackground(enabled: Bool) {
-        let session = AVAudioSession.sharedInstance()
-        do {
-            if enabled {
-                try session.setCategory(.playback, mode: .default, options: [])
-                try session.setActive(true)
-                registerRemoteMediaCommandsIfNeeded()
-            } else {
-                try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
-            }
-        } catch {}
+        if !enabled {
+            deactivatePlaybackAudioSessionIfNeeded()
+        } else if !audioSessionActivatedForMedia {
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+        }
         for wv in webViews.values {
             wv.evaluateJavaScript("window.__nviryaKeepAlive = \(enabled ? "true" : "false");", completionHandler: nil)
         }
+    }
+
+    private func activatePlaybackAudioSessionIfNeeded() {
+        guard appState?.settings.backgroundKeepAliveEnabled == true else { return }
+        guard !audioSessionActivatedForMedia else { return }
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .default, options: [])
+            try session.setActive(true)
+            audioSessionActivatedForMedia = true
+            registerRemoteMediaCommandsIfNeeded()
+        } catch {}
+    }
+
+    private func deactivatePlaybackAudioSessionIfNeeded() {
+        guard audioSessionActivatedForMedia else { return }
+        audioSessionActivatedForMedia = false
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        let session = AVAudioSession.sharedInstance()
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
     }
 
     private func registerRemoteMediaCommandsIfNeeded() {
@@ -212,7 +279,8 @@ final class WebViewManager: NSObject, ObservableObject {
     /// Keeps AVAudioSession active, updates Lock Screen Now Playing info, and auto-resumes
     /// any playing HTML5 video/audio that iOS WebKit tries to pause on background entry.
     func handleAppDidEnterBackground() {
-        guard appState?.settings.backgroundKeepAliveEnabled == true else { return }
+        guard appState?.settings.backgroundKeepAliveEnabled == true,
+              hasActiveWebMediaPlayback else { return }
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, options: [])
         try? session.setActive(true)
@@ -280,11 +348,12 @@ final class WebViewManager: NSObject, ObservableObject {
             ucc.add(ruleList)
         }
 
-        // Inject enabled Userscripts (#120)
+        // Inject enabled Userscripts with @match filtering + GM_* compatibility shim (#120)
         if let scripts = appState?.userscripts {
             for script in scripts where script.isEnabled {
                 let time: WKUserScriptInjectionTime = script.runAtDocumentStart ? .atDocumentStart : .atDocumentEnd
-                ucc.addUserScript(WKUserScript(source: script.code, injectionTime: time, forMainFrameOnly: true))
+                let wrapped = Self.wrapUserscript(script)
+                ucc.addUserScript(WKUserScript(source: wrapped, injectionTime: time, forMainFrameOnly: true))
             }
         }
 
@@ -298,6 +367,7 @@ final class WebViewManager: NSObject, ObservableObject {
         wv.isOpaque = false
         wv.backgroundColor = .clear
         wv.scrollView.backgroundColor = .clear
+        wv.scrollView.contentInsetAdjustmentBehavior = .never
         if appState?.settings.isDesktopWindowMode == true {
             wv.customUserAgent = DevicePreset.macSafari.userAgent
             wv.pageZoom = 1.0
@@ -327,6 +397,111 @@ final class WebViewManager: NSObject, ObservableObject {
         }
         thumbnails.removeValue(forKey: tabID)
         tabThemeColors.removeValue(forKey: tabID)
+        tabBottomThemeColors.removeValue(forKey: tabID)
+        if playingMediaTabIDs.remove(tabID) != nil {
+            hasActiveWebMediaPlayback = !playingMediaTabIDs.isEmpty
+            if !hasActiveWebMediaPlayback {
+                deactivatePlaybackAudioSessionIfNeeded()
+            }
+        }
+    }
+
+    /// Re-applies all enabled userscripts to currently open WebViews without requiring app restart.
+    func syncUserscriptsToOpenTabs() {
+        guard let appState else { return }
+        for wv in webViews.values {
+            let ucc = wv.configuration.userContentController
+            ucc.removeAllUserScripts()
+            if !bridgeScriptSource.isEmpty {
+                ucc.addUserScript(WKUserScript(source: bridgeScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            }
+            let keepAliveFlag = appState.settings.backgroundKeepAliveEnabled ? "true" : "false"
+            ucc.addUserScript(WKUserScript(
+                source: Self.backgroundKeepAliveScript + "\nwindow.__nviryaKeepAlive = \(keepAliveFlag);",
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: false
+            ))
+            if appState.settings.adBlockEnabled, !adGuardLiteSource.isEmpty {
+                ucc.addUserScript(WKUserScript(source: adGuardLiteSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            }
+            for script in appState.userscripts where script.isEnabled {
+                let time: WKUserScriptInjectionTime = script.runAtDocumentStart ? .atDocumentStart : .atDocumentEnd
+                ucc.addUserScript(WKUserScript(source: Self.wrapUserscript(script), injectionTime: time, forMainFrameOnly: true))
+            }
+        }
+    }
+
+    /// Wraps a user-installed script with `@match` URL pattern filtering and a `GM_*` compatibility shim
+    /// so real GreasyFork / Tampermonkey / Stay userscripts work smoothly inside WKWebView.
+    static func wrapUserscript(_ script: UserscriptItem) -> String {
+        let escapedPattern = (try? String(data: JSONSerialization.data(withJSONObject: [script.matchPattern]), encoding: .utf8)) ?? "[\"*\"]"
+        let escapedName = (try? String(data: JSONSerialization.data(withJSONObject: [script.name]), encoding: .utf8)) ?? "[\"Userscript\"]"
+        return """
+        (function() {
+            var __nvPatterns = (\(escapedPattern)[0] || '*').split(/[,\n]+/).map(function(s){ return s.trim(); }).filter(Boolean);
+            var __nvHref = String(location.href || '');
+            var __nvHost = String(location.hostname || '').toLowerCase();
+            function __nvMatchOne(pat) {
+                if (!pat || pat === '*' || pat === '*://*/*' || pat === '<all_urls>') return true;
+                if (pat.indexOf('://') === -1 && pat.indexOf('/') === -1) {
+                    var clean = pat.replace(/^\*\.?/, '').toLowerCase();
+                    return __nvHost === clean || __nvHost.endsWith('.' + clean);
+                }
+                try {
+                    var rx = '^' + pat.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$';
+                    return new RegExp(rx, 'i').test(__nvHref);
+                } catch (_) { return false; }
+            }
+            var __nvMatched = __nvPatterns.length === 0 || __nvPatterns.some(__nvMatchOne);
+            if (!__nvMatched) return;
+
+            var __nvScriptName = \(escapedName)[0] || 'Userscript';
+            var __nvPrefix = '__nv_gm_' + __nvScriptName.replace(/[^a-zA-Z0-9_]/g, '_') + '_';
+            var unsafeWindow = window;
+            function GM_addStyle(css) {
+                var el = document.createElement('style');
+                el.textContent = String(css || '');
+                (document.head || document.documentElement).appendChild(el);
+                return el;
+            }
+            function GM_getValue(k, def) {
+                try {
+                    var raw = localStorage.getItem(__nvPrefix + k);
+                    return raw === null ? def : JSON.parse(raw);
+                } catch (_) { return def; }
+            }
+            function GM_setValue(k, v) {
+                try { localStorage.setItem(__nvPrefix + k, JSON.stringify(v)); } catch (_) {}
+            }
+            function GM_deleteValue(k) {
+                try { localStorage.removeItem(__nvPrefix + k); } catch (_) {}
+            }
+            function GM_listValues() {
+                var out = [];
+                try {
+                    for (var i = 0; i < localStorage.length; i++) {
+                        var key = localStorage.key(i);
+                        if (key && key.indexOf(__nvPrefix) === 0) out.push(key.slice(__nvPrefix.length));
+                    }
+                } catch (_) {}
+                return out;
+            }
+            var GM_info = { script: { name: __nvScriptName, version: '1.0' }, scriptHandler: 'Nvirya Browser', version: '1.2.0' };
+            var GM = {
+                info: GM_info,
+                addStyle: GM_addStyle,
+                getValue: function(k, d) { return Promise.resolve(GM_getValue(k, d)); },
+                setValue: function(k, v) { GM_setValue(k, v); return Promise.resolve(); },
+                deleteValue: function(k) { GM_deleteValue(k); return Promise.resolve(); },
+                listValues: function() { return Promise.resolve(GM_listValues()); }
+            };
+            try {
+        \(script.code)
+            } catch (__nvErr) {
+                console.error('[Nvirya Userscript: ' + __nvScriptName + ']', __nvErr);
+            }
+        })();
+        """
     }
 
     func activeWebView() -> WKWebView? {
@@ -345,6 +520,8 @@ final class WebViewManager: NSObject, ObservableObject {
             estimatedProgress = 0
             activePageThemeColor = nil
             activePageIsDark = nil
+            activePageBottomColor = nil
+            activePageBottomIsDark = nil
             return
         }
         canGoBack = wv.canGoBack
@@ -359,6 +536,13 @@ final class WebViewManager: NSObject, ObservableObject {
             activePageThemeColor = nil
             activePageIsDark = nil
             samplePageThemeColor(for: wv, tabID: tabID)
+        }
+        if let cachedBottom = tabBottomThemeColors[tabID] ?? tabThemeColors[tabID] ?? wv.themeColor {
+            activePageBottomColor = cachedBottom
+            activePageBottomIsDark = Self.isDarkUIColor(cachedBottom)
+        } else {
+            activePageBottomColor = nil
+            activePageBottomIsDark = nil
         }
     }
 
@@ -722,7 +906,7 @@ final class WebViewManager: NSObject, ObservableObject {
 
     func samplePageThemeColor(for webView: WKWebView, tabID: UUID) {
         if let nativeTheme = webView.themeColor {
-            applyDetectedThemeColor(nativeTheme, for: tabID, webView: webView)
+            applyDetectedThemeColor(nativeTheme, bottomColor: nil, for: tabID, webView: webView)
         }
         let js = #"""
         (function() {
@@ -731,54 +915,85 @@ final class WebViewManager: NSObject, ObservableObject {
                 var m = c.match(/rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\)/);
                 return m ? parseFloat(m[1]) : 1;
             }
-            var metas = document.querySelectorAll('meta[name="theme-color"]');
-            for (var i = 0; i < metas.length; i++) {
-                var content = metas[i].getAttribute('content');
-                if (content && content.trim().length > 0) {
-                    var el = document.createElement('div');
-                    el.style.color = content.trim();
-                    document.documentElement.appendChild(el);
-                    var resolved = getComputedStyle(el).color;
-                    el.remove();
-                    if (parseAlpha(resolved) > 0.5) return resolved;
+            function firstOpaque(nodes) {
+                for (var j = 0; j < nodes.length; j++) {
+                    if (!nodes[j]) continue;
+                    var bg = getComputedStyle(nodes[j]).backgroundColor;
+                    if (parseAlpha(bg) > 0.6) return bg;
+                }
+                return '';
+            }
+            function chainAt(x, y) {
+                var arr = [];
+                try {
+                    var el = document.elementFromPoint(x, y);
+                    while (el && el !== document.documentElement) {
+                        arr.push(el);
+                        el = el.parentElement;
+                    }
+                } catch (e) {}
+                return arr;
+            }
+            var w = Math.max(10, window.innerWidth || 375);
+            var h = Math.max(10, window.innerHeight || 667);
+
+            // Top color: prefer real rendered top pixels, then meta theme-color, then body/html
+            var topColor = firstOpaque(chainAt(Math.floor(w / 2), 6));
+            if (!topColor) {
+                var metas = document.querySelectorAll('meta[name="theme-color"]');
+                for (var i = 0; i < metas.length; i++) {
+                    var content = metas[i].getAttribute('content');
+                    if (content && content.trim().length > 0) {
+                        var el = document.createElement('div');
+                        el.style.color = content.trim();
+                        document.documentElement.appendChild(el);
+                        var resolved = getComputedStyle(el).color;
+                        el.remove();
+                        if (parseAlpha(resolved) > 0.5) { topColor = resolved; break; }
+                    }
                 }
             }
-            var candidates = [];
-            try {
-                var topEl = document.elementFromPoint(Math.floor(window.innerWidth / 2), 8);
-                while (topEl && topEl !== document.documentElement) {
-                    candidates.push(topEl);
-                    topEl = topEl.parentElement;
-                }
-            } catch (e) {}
-            var hdr = document.querySelector('header, nav');
-            if (hdr) candidates.push(hdr);
-            if (document.body) candidates.push(document.body);
-            if (document.documentElement) candidates.push(document.documentElement);
-            for (var j = 0; j < candidates.length; j++) {
-                var bg = getComputedStyle(candidates[j]).backgroundColor;
-                if (parseAlpha(bg) > 0.6) return bg;
+            if (!topColor) {
+                topColor = firstOpaque([document.querySelector('header, nav'), document.body, document.documentElement]);
             }
-            return '';
+
+            // Bottom color: sample real bottom edge of viewport (e.g. dark footer / bottom tab bar)
+            var bottomColor = firstOpaque(chainAt(Math.floor(w / 2), Math.max(8, h - 8)));
+            if (!bottomColor) {
+                bottomColor = firstOpaque([document.querySelector('footer, [role="tablist"], nav:last-of-type'), document.body, document.documentElement]);
+            }
+            if (!bottomColor) bottomColor = topColor;
+            if (!topColor) topColor = bottomColor;
+
+            return { top: topColor || '', bottom: bottomColor || '' };
         })();
         """#
         webView.evaluateJavaScript(js) { [weak self] result, _ in
             Task { @MainActor in
-                guard let self, let str = result as? String,
-                      let color = Self.parseCSSRGB(str) else { return }
-                self.applyDetectedThemeColor(color, for: tabID, webView: webView)
+                guard let self, let dict = result as? [String: Any] else { return }
+                let topCol = (dict["top"] as? String).flatMap { Self.parseCSSRGB($0) }
+                let botCol = (dict["bottom"] as? String).flatMap { Self.parseCSSRGB($0) }
+                if let topCol {
+                    self.applyDetectedThemeColor(topCol, bottomColor: botCol ?? topCol, for: tabID, webView: webView)
+                } else if let botCol {
+                    self.applyDetectedThemeColor(botCol, bottomColor: botCol, for: tabID, webView: webView)
+                }
             }
         }
     }
 
-    private func applyDetectedThemeColor(_ color: UIColor, for tabID: UUID, webView: WKWebView) {
+    private func applyDetectedThemeColor(_ color: UIColor, bottomColor: UIColor? = nil, for tabID: UUID, webView: WKWebView) {
         tabThemeColors[tabID] = color
+        let resolvedBottom = bottomColor ?? tabBottomThemeColors[tabID] ?? color
+        tabBottomThemeColors[tabID] = resolvedBottom
         webView.backgroundColor = color
         webView.underPageBackgroundColor = color
         if appState?.activeTabID == tabID,
            appState?.tabs.first(where: { $0.id == tabID })?.isStartPage == false {
             activePageThemeColor = color
             activePageIsDark = Self.isDarkUIColor(color)
+            activePageBottomColor = resolvedBottom
+            activePageBottomIsDark = Self.isDarkUIColor(resolvedBottom)
         }
     }
 
@@ -916,6 +1131,23 @@ extension WebViewManager: WKScriptMessageHandler {
             case "privacyEvent":
                 let detail = payload["detail"] as? String ?? "Privacy event"
                 self.appState?.adBlock.appendLog(host: host, target: detail, action: .blocked, reason: "Privacy Guard")
+
+            case "mediaPlaybackState":
+                let isPlaying = payload["playing"] as? Bool ?? false
+                let senderTabID = self.webViews.first(where: { $0.value.configuration.userContentController === userContentController })?.key ?? self.appState?.activeTabID
+                if let tid = senderTabID {
+                    if isPlaying {
+                        self.playingMediaTabIDs.insert(tid)
+                        self.hasActiveWebMediaPlayback = true
+                        self.activatePlaybackAudioSessionIfNeeded()
+                    } else {
+                        self.playingMediaTabIDs.remove(tid)
+                        self.hasActiveWebMediaPlayback = !self.playingMediaTabIDs.isEmpty
+                        if !self.hasActiveWebMediaPlayback {
+                            self.deactivatePlaybackAudioSessionIfNeeded()
+                        }
+                    }
+                }
 
             default:
                 break
