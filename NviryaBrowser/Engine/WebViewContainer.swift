@@ -10,7 +10,10 @@ final class WebViewManager: NSObject, ObservableObject {
 
     // Per-tab WebViews & Live Thumbnails (#3)
     private var webViews: [UUID: WKWebView] = [:]
+    private var tabThemeColors: [UUID: UIColor] = [:]
     @Published var thumbnails: [UUID: UIImage] = [:]
+    @Published var activePageThemeColor: UIColor? = nil
+    @Published var activePageIsDark: Bool? = nil
 
     // Active WebView Reactive State
     @Published var canGoBack: Bool = false
@@ -97,7 +100,8 @@ final class WebViewManager: NSObject, ObservableObject {
         wv.allowsBackForwardNavigationGestures = true // Navigation Gestures (#20)
         wv.scrollView.delegate = self
         wv.isOpaque = false
-        wv.backgroundColor = .systemBackground
+        wv.backgroundColor = .clear
+        wv.scrollView.backgroundColor = .clear
         if appState?.settings.isDesktopWindowMode == true {
             wv.customUserAgent = DevicePreset.macSafari.userAgent
             wv.pageZoom = 1.0
@@ -126,6 +130,7 @@ final class WebViewManager: NSObject, ObservableObject {
             wv.removeFromSuperview()
         }
         thumbnails.removeValue(forKey: tabID)
+        tabThemeColors.removeValue(forKey: tabID)
     }
 
     func activeWebView() -> WKWebView? {
@@ -134,11 +139,16 @@ final class WebViewManager: NSObject, ObservableObject {
     }
 
     func syncActiveState(for tabID: UUID?) {
-        guard let tabID, let wv = webViews[tabID] else {
+        guard let tabID,
+              let tab = appState?.tabs.first(where: { $0.id == tabID }),
+              !tab.isStartPage,
+              let wv = webViews[tabID] else {
             canGoBack = false
             canGoForward = false
             isLoading = false
             estimatedProgress = 0
+            activePageThemeColor = nil
+            activePageIsDark = nil
             return
         }
         canGoBack = wv.canGoBack
@@ -146,6 +156,14 @@ final class WebViewManager: NSObject, ObservableObject {
         isLoading = wv.isLoading
         estimatedProgress = wv.estimatedProgress
         updateTLSInfo(for: wv)
+        if let cached = tabThemeColors[tabID] ?? wv.themeColor {
+            activePageThemeColor = cached
+            activePageIsDark = Self.isDarkUIColor(cached)
+        } else {
+            activePageThemeColor = nil
+            activePageIsDark = nil
+            samplePageThemeColor(for: wv, tabID: tabID)
+        }
     }
 
     // MARK: - Navigation Actions
@@ -245,7 +263,12 @@ final class WebViewManager: NSObject, ObservableObject {
         guard let appState, let idx = appState.tabs.firstIndex(where: { $0.id == tabID }) else { return }
         appState.tabs[idx].isDarkModeInjected.toggle()
         let enabled = appState.tabs[idx].isDarkModeInjected
-        webViews[tabID]?.evaluateJavaScript("window.__nvirya && window.__nvirya.configure({ darkMode: \(enabled ? "true" : "false") });")
+        if let wv = webViews[tabID] {
+            wv.evaluateJavaScript("window.__nvirya && window.__nvirya.configure({ darkMode: \(enabled ? "true" : "false") });")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+                self?.samplePageThemeColor(for: wv, tabID: tabID)
+            }
+        }
         HapticsManager.shared.select()
     }
 
@@ -462,7 +485,100 @@ final class WebViewManager: NSObject, ObservableObject {
                 }
             }
         }
-        observations[tabID] = [o1, o2, o3]
+        let o4 = wv.observe(\.themeColor, options: [.new]) { [weak self] webView, _ in
+            Task { @MainActor in
+                if let color = webView.themeColor {
+                    self?.applyDetectedThemeColor(color, for: tabID, webView: webView)
+                }
+            }
+        }
+        observations[tabID] = [o1, o2, o3, o4]
+    }
+
+    // MARK: - Live Webpage Theme Color Sampling (Full-Bleed Safe Area)
+
+    func samplePageThemeColor(for webView: WKWebView, tabID: UUID) {
+        if let nativeTheme = webView.themeColor {
+            applyDetectedThemeColor(nativeTheme, for: tabID, webView: webView)
+        }
+        let js = #"""
+        (function() {
+            function parseAlpha(c) {
+                if (!c || c === 'transparent' || c === 'rgba(0, 0, 0, 0)') return 0;
+                var m = c.match(/rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\)/);
+                return m ? parseFloat(m[1]) : 1;
+            }
+            var metas = document.querySelectorAll('meta[name="theme-color"]');
+            for (var i = 0; i < metas.length; i++) {
+                var content = metas[i].getAttribute('content');
+                if (content && content.trim().length > 0) {
+                    var el = document.createElement('div');
+                    el.style.color = content.trim();
+                    document.documentElement.appendChild(el);
+                    var resolved = getComputedStyle(el).color;
+                    el.remove();
+                    if (parseAlpha(resolved) > 0.5) return resolved;
+                }
+            }
+            var candidates = [];
+            try {
+                var topEl = document.elementFromPoint(Math.floor(window.innerWidth / 2), 8);
+                while (topEl && topEl !== document.documentElement) {
+                    candidates.push(topEl);
+                    topEl = topEl.parentElement;
+                }
+            } catch (e) {}
+            var hdr = document.querySelector('header, nav');
+            if (hdr) candidates.push(hdr);
+            if (document.body) candidates.push(document.body);
+            if (document.documentElement) candidates.push(document.documentElement);
+            for (var j = 0; j < candidates.length; j++) {
+                var bg = getComputedStyle(candidates[j]).backgroundColor;
+                if (parseAlpha(bg) > 0.6) return bg;
+            }
+            return '';
+        })();
+        """#
+        webView.evaluateJavaScript(js) { [weak self] result, _ in
+            Task { @MainActor in
+                guard let self, let str = result as? String,
+                      let color = Self.parseCSSRGB(str) else { return }
+                self.applyDetectedThemeColor(color, for: tabID, webView: webView)
+            }
+        }
+    }
+
+    private func applyDetectedThemeColor(_ color: UIColor, for tabID: UUID, webView: WKWebView) {
+        tabThemeColors[tabID] = color
+        webView.backgroundColor = color
+        webView.underPageBackgroundColor = color
+        if appState?.activeTabID == tabID,
+           appState?.tabs.first(where: { $0.id == tabID })?.isStartPage == false {
+            activePageThemeColor = color
+            activePageIsDark = Self.isDarkUIColor(color)
+        }
+    }
+
+    private static func parseCSSRGB(_ str: String) -> UIColor? {
+        let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("rgb") else { return nil }
+        let nums = trimmed
+            .components(separatedBy: CharacterSet(charactersIn: "0123456789.").inverted)
+            .compactMap { Double($0) }
+        guard nums.count >= 3 else { return nil }
+        let r = CGFloat(min(255, max(0, nums[0]))) / 255.0
+        let g = CGFloat(min(255, max(0, nums[1]))) / 255.0
+        let b = CGFloat(min(255, max(0, nums[2]))) / 255.0
+        let a = nums.count >= 4 ? CGFloat(min(1.0, max(0.0, nums[3]))) : 1.0
+        guard a > 0.5 else { return nil }
+        return UIColor(red: r, green: g, blue: b, alpha: 1.0)
+    }
+
+    static func isDarkUIColor(_ color: UIColor) -> Bool {
+        var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1, a: CGFloat = 1
+        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let luminance = 0.299 * r + 0.587 * g + 0.114 * b
+        return luminance < 0.45
     }
 
     private func updateTLSInfo(for wv: WKWebView) {
@@ -667,6 +783,11 @@ extension WebViewManager: WKNavigationDelegate {
         if let tab = appState.tabs.first(where: { $0.id == tabID }), tab.isDarkModeInjected {
             webView.evaluateJavaScript("window.__nvirya && window.__nvirya.configure({ darkMode: true });")
         }
+        samplePageThemeColor(for: webView, tabID: tabID)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self, weak webView] in
+            guard let self, let webView else { return }
+            self.samplePageThemeColor(for: webView, tabID: tabID)
+        }
         captureThumbnail(for: tabID)
     }
 }
@@ -746,7 +867,7 @@ struct WebViewRepresentable: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UIView {
         let container = UIView()
-        container.backgroundColor = .systemBackground
+        container.backgroundColor = .clear
         attachWebView(to: container)
         return container
     }

@@ -175,40 +175,64 @@ private struct BrowserSecurityAlertsModifier: ViewModifier {
     }
 }
 
-// MARK: - Main Canvas (Clean Status Bar Guard + Adaptive Top/Bottom Bar)
+// MARK: - Main Canvas (Full-Bleed Safe Zones + True Docked Safari-Style Bars)
 
 private struct BrowserCanvasView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var webManager: WebViewManager
+    @Environment(\.colorScheme) private var currentColorScheme
     let onShare: ([Any]) -> Void
+
+    private var isOnWebPage: Bool {
+        appState.activeTab?.isStartPage == false && !appState.isSplitViewEnabled
+    }
+
+    /// Seamless full-bleed background color that fills the top notch (tai thỏ) and bottom home indicator
+    /// with the active website's real theme/background color (zero harsh white strips).
+    private var chromeBackgroundColor: Color {
+        if isOnWebPage, let uiColor = webManager.activePageThemeColor {
+            return Color(uiColor: uiColor)
+        }
+        if appState.activeTab?.isStartPage == true {
+            return Color(uiColor: .systemGroupedBackground)
+        }
+        return Color(uiColor: .systemBackground)
+    }
+
+    private var chromeColorScheme: ColorScheme? {
+        guard isOnWebPage, let isDark = webManager.activePageIsDark else { return nil }
+        return isDark ? .dark : .light
+    }
 
     var body: some View {
         ZStack {
+            // Full-bleed edge-to-edge safe-zone fill (top notch + bottom home indicator + landscape edges)
+            chromeBackgroundColor
+                .ignoresSafeArea()
+                .animation(.easeInOut(duration: 0.22), value: webManager.activePageThemeColor)
+
             VStack(spacing: 0) {
-                // Native PC Browser Chrome (Desktop Tab Strip + Desktop Toolbar — works in BOTH Portrait & Landscape)
+                // 1. Top Chrome (Native PC Mode OR Top Bar Mode) — Docked ABOVE WebView
                 if appState.settings.isDesktopWindowMode && !appState.isSplitViewEnabled {
                     PCBrowserChromeBarView()
-                        .background(.ultraThinMaterial)
+                        .background(chromeBackgroundColor.ignoresSafeArea(edges: .top))
                         .overlay(alignment: .bottom) { NVDivider() }
+                        .environment(\.colorScheme, chromeColorScheme ?? currentColorScheme)
                 } else if appState.settings.toolbarPosition == .top && !appState.isSplitViewEnabled {
                     if webManager.isToolbarHiddenByScroll && appState.activeTab?.isStartPage == false {
-                        TopCompactDomainHeaderView()
+                        TopCompactDomainHeaderView(backgroundColor: chromeBackgroundColor)
                             .transition(.opacity)
                     } else {
                         UnifiedCompactBarView(onShare: onShare)
                             .padding(.top, 4)
                             .padding(.bottom, 6)
-                            .background(.ultraThinMaterial)
+                            .background(chromeBackgroundColor.ignoresSafeArea(edges: .top))
+                            .overlay(alignment: .bottom) { NVDivider() }
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
-                } else if appState.activeTab?.isStartPage == false && !appState.isSplitViewEnabled {
-                    // Clean hairline status-bar safe guard so scrolling web pages never bleed under the clock/battery
-                    Rectangle()
-                        .fill(.ultraThinMaterial)
-                        .frame(height: 0.5)
-                        .background(.ultraThinMaterial)
                 }
 
+                // 2. Main Web / Start Page Viewport (NEVER overlapped by top/bottom bars)
                 ZStack {
                     if appState.isSplitViewEnabled,
                        let primary = appState.activeTab,
@@ -234,25 +258,23 @@ private struct BrowserCanvasView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .animation(NVSpring.smooth, value: webManager.isToolbarHiddenByScroll)
 
-            // Bottom Floating Bar Mode (hidden in PC Browser Mode because PC uses top desktop chrome)
-            if !appState.settings.isDesktopWindowMode && appState.settings.toolbarPosition == .bottom && !appState.isSplitViewEnabled && !webManager.isElementPickerActive {
-                VStack {
-                    Spacer()
+                // 3. Bottom Chrome — True Docked Bar BELOW WebView (ZERO overlap with website bottom hotbars!)
+                if !appState.settings.isDesktopWindowMode && appState.settings.toolbarPosition == .bottom && !appState.isSplitViewEnabled && !webManager.isElementPickerActive {
                     if webManager.isToolbarHiddenByScroll && appState.activeTab?.isStartPage == false {
-                        CompactRestorerPillView()
-                            .padding(.bottom, 14)
-                            .transition(.scale(scale: 0.88).combined(with: .opacity))
+                        BottomCompactDomainFooterView(backgroundColor: chromeBackgroundColor)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
                         UnifiedCompactBarView(onShare: onShare)
-                            .padding(.bottom, 10)
+                            .padding(.top, 8)
+                            .padding(.bottom, 6)
+                            .background(chromeBackgroundColor.ignoresSafeArea(edges: .bottom))
+                            .overlay(alignment: .top) { NVDivider() }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
-                .animation(NVSpring.smooth, value: webManager.isToolbarHiddenByScroll)
             }
+            .animation(NVSpring.smooth, value: webManager.isToolbarHiddenByScroll)
         }
     }
 }
@@ -260,6 +282,7 @@ private struct BrowserCanvasView: View {
 private struct TopCompactDomainHeaderView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var webManager: WebViewManager
+    var backgroundColor: Color = Color(uiColor: .systemBackground)
 
     var body: some View {
         Button {
@@ -277,8 +300,41 @@ private struct TopCompactDomainHeaderView: View {
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
-            .background(.ultraThinMaterial)
+            .background(backgroundColor.ignoresSafeArea(edges: .top))
             .overlay(alignment: .bottom) { NVDivider() }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Safari-style ultra-compact docked bottom domain strip when scrolled down.
+/// Sits cleanly BELOW the WKWebView viewport so website bottom hotbars are never obscured.
+private struct BottomCompactDomainFooterView: View {
+    @EnvironmentObject var appState: AppState
+    @EnvironmentObject var webManager: WebViewManager
+    var backgroundColor: Color = Color(uiColor: .systemBackground)
+
+    var body: some View {
+        Button {
+            withAnimation(NVSpring.bouncy) {
+                webManager.isToolbarHiddenByScroll = false
+            }
+            HapticsManager.shared.tap()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: webManager.currentTLS.isSecure ? "lock.fill" : "globe")
+                    .font(.system(size: 10, weight: .semibold))
+                Text(appState.activeTab?.host.isEmpty == false ? (appState.activeTab?.host ?? "Nvirya") : "Nvirya")
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 7)
+            .padding(.bottom, 4)
+            .contentShape(Rectangle())
+            .background(backgroundColor.ignoresSafeArea(edges: .bottom))
+            .overlay(alignment: .top) { NVDivider() }
         }
         .buttonStyle(.plain)
     }
