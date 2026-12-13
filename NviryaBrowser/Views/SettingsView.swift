@@ -18,7 +18,7 @@ struct SettingsView: View {
 
     private var appVersionDisplay: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "10"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "11"
         return "\(short) (\(build))"
     }
 
@@ -91,7 +91,7 @@ struct SettingsView: View {
                         Text(tr("auto_new_tab_60")).tag(60)
                     } label: {
                         HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "clock.badge.plus", color: .green)
+                            NVSettingsIcon(symbol: "timer", color: .green)
                             Text(tr("auto_new_tab"))
                         }
                     }
@@ -503,17 +503,50 @@ struct ToolbarCustomizerView: View {
 }
 
 
-// MARK: - Cache & Website Data Manager View
+// MARK: - Telegram-Style Cache & Website Data Manager (Interactive Donut Chart)
 
 struct CacheDataManagerView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var webManager: WebViewManager
+
+    private enum StorageCategory: String, CaseIterable, Identifiable {
+        case webCache
+        case appCache
+        case siteData
+        case cookies
+        case history
+
+        var id: String { rawValue }
+
+        var color: Color {
+            switch self {
+            case .webCache: return .blue
+            case .appCache: return .orange
+            case .siteData: return .purple
+            case .cookies: return .pink
+            case .history: return .teal
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .webCache: return "globe"
+            case .appCache: return "photo.stack.fill"
+            case .siteData: return "cylinder.split.1x2.fill"
+            case .cookies: return "key.fill"
+            case .history: return "clock.fill"
+            }
+        }
+    }
 
     @State private var breakdown = PrivacyManager.StorageBreakdown()
     @State private var records: [PrivacyManager.WebsiteDataRecordItem] = []
     @State private var isLoading: Bool = true
     @State private var searchText: String = ""
     @State private var showConfirmClearAll: Bool = false
+    @State private var selectedCategories: Set<StorageCategory> = [.webCache, .appCache]
+    @State private var highlightedCategory: StorageCategory? = nil
+    @State private var chartAnimated: Bool = false
 
     private var lang: AppLanguage { appState.settings.language }
     private func tr(_ key: String) -> String { L10n.t(key, lang: lang) }
@@ -524,101 +557,224 @@ struct CacheDataManagerView: View {
         return records.filter { $0.displayName.lowercased().contains(q) }
     }
 
+    private func bytes(for cat: StorageCategory) -> Int64 {
+        switch cat {
+        case .webCache: return breakdown.webCacheBytes
+        case .appCache: return breakdown.appCacheBytes
+        case .siteData: return breakdown.siteDataBytes
+        case .cookies: return max(0, Int64(records.filter { $0.dataTypeLabels.contains("Cookies") }.count) * 4096)
+        case .history: return breakdown.historyStateBytes
+        }
+    }
+
+    private func label(for cat: StorageCategory) -> String {
+        switch cat {
+        case .webCache: return tr("storage_cat_webcache")
+        case .appCache: return tr("storage_cat_appcache")
+        case .siteData: return tr("storage_cat_sitedata")
+        case .cookies: return tr("storage_cat_cookies")
+        case .history: return tr("storage_cat_history")
+        }
+    }
+
+    private var totalChartBytes: Int64 {
+        let sum = StorageCategory.allCases.reduce(Int64(0)) { $0 + bytes(for: $1) } + breakdown.downloadsBytes
+        return max(1, sum)
+    }
+
+    private var selectedClearBytes: Int64 {
+        selectedCategories.reduce(Int64(0)) { $0 + bytes(for: $1) }
+    }
+
+    private struct DonutSlice: Identifiable {
+        let id: String
+        let category: StorageCategory?
+        let color: Color
+        let start: CGFloat
+        let end: CGFloat
+    }
+
+    private var donutSlices: [DonutSlice] {
+        var entries: [(id: String, cat: StorageCategory?, color: Color, val: Int64)] = StorageCategory.allCases.map {
+            ($0.rawValue, $0, $0.color, bytes(for: $0))
+        }
+        if breakdown.downloadsBytes > 0 {
+            entries.append(("downloads", nil, .green, breakdown.downloadsBytes))
+        }
+        let nonZero = entries.filter { $0.val > 0 }
+        guard !nonZero.isEmpty else { return [] }
+        let total = CGFloat(nonZero.reduce(Int64(0)) { $0 + $1.val })
+        var cursor: CGFloat = 0
+        let gap: CGFloat = nonZero.count > 1 ? 0.012 : 0
+        var result: [DonutSlice] = []
+        for item in nonZero {
+            let frac = max(0.025, CGFloat(item.val) / total)
+            let s = cursor + gap / 2
+            let e = min(1.0, cursor + frac - gap / 2)
+            if e > s {
+                result.append(DonutSlice(id: item.id, category: item.cat, color: item.color, start: s, end: e))
+            }
+            cursor += frac
+        }
+        return result
+    }
+
     var body: some View {
         List {
-            // Storage Summary Card
+            // Telegram-Style Interactive Donut Chart Header
             Section {
-                HStack(spacing: 12) {
-                    storageStatBox(
-                        title: tr("cache_disk_size"),
-                        value: breakdown.formattedTotalCache,
-                        icon: "externaldrive.fill",
-                        color: appState.settings.accent.color
-                    )
-                    storageStatBox(
-                        title: tr("cache_sites_count"),
-                        value: "\(breakdown.websiteCount)",
-                        icon: "globe",
-                        color: .indigo
-                    )
-                    storageStatBox(
-                        title: tr("cache_downloads_size"),
-                        value: breakdown.formattedDownloads,
-                        icon: "arrow.down.circle.fill",
-                        color: .green
-                    )
+                VStack(spacing: 16) {
+                    ZStack {
+                        // Subtle track ring
+                        Circle()
+                            .stroke(Color.secondary.opacity(0.14), lineWidth: 22)
+                            .frame(width: 176, height: 176)
+
+                        // Animated colored slices
+                        ForEach(donutSlices) { slice in
+                            let isHighlighted = (highlightedCategory == nil) || (highlightedCategory == slice.category)
+                            Circle()
+                                .trim(from: slice.start, to: chartAnimated ? slice.end : slice.start)
+                                .stroke(
+                                    slice.color,
+                                    style: StrokeStyle(
+                                        lineWidth: highlightedCategory == slice.category && highlightedCategory != nil ? 26 : 22,
+                                        lineCap: .round
+                                    )
+                                )
+                                .rotationEffect(.degrees(-90))
+                                .frame(width: 176, height: 176)
+                                .opacity(isHighlighted ? 1.0 : 0.28)
+                                .animation(.spring(response: 0.55, dampingFraction: 0.82), value: chartAnimated)
+                                .animation(NVSpring.snappy, value: highlightedCategory)
+                        }
+
+                        // Center Total Readout
+                        VStack(spacing: 3) {
+                            if let hl = highlightedCategory {
+                                Text(PrivacyManager.StorageBreakdown.format(bytes(for: hl)))
+                                    .font(.system(size: 24, weight: .bold, design: .rounded).monospacedDigit())
+                                    .foregroundStyle(hl.color)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                                Text(label(for: hl))
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: 112)
+                            } else {
+                                Text(breakdown.formattedTotal)
+                                    .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                                Text(tr("storage_used"))
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                Text("\(breakdown.websiteCount) \(tr("cache_sites_count").lowercased())")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                        .onTapGesture {
+                            withAnimation(NVSpring.snappy) { highlightedCategory = nil }
+                        }
+                    }
+                    .padding(.top, 8)
+
+                    // Telegram-Style Primary Clear Selected Button
+                    Button {
+                        Task { await clearSelectedCategories() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "sparkles")
+                                .font(.subheadline.weight(.semibold))
+                            Text("\(tr("storage_clear_selected")) (\(PrivacyManager.StorageBreakdown.format(selectedClearBytes)))")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(
+                            selectedCategories.isEmpty ? Color.secondary.opacity(0.35) : appState.settings.accent.color,
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        )
+                    }
+                    .buttonStyle(NVSpringButtonStyle(scale: 0.98))
+                    .disabled(selectedCategories.isEmpty)
+                    .padding(.horizontal, 4)
                 }
-                .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
+                .padding(.vertical, 6)
                 .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
             }
 
-            // Granular Clear Actions
+            // Color-Coded Selectable Categories (Telegram Legend + Checkboxes)
             Section {
-                Button {
-                    Task {
-                        await appState.privacy.clearCacheOnly()
-                        webManager.thumbnails.removeAll()
-                        appState.showToast(tr("cache_cleared_toast"))
-                        await reloadStats()
-                    }
-                } label: {
-                    HStack(spacing: 12) {
-                        NVSettingsIcon(symbol: "sparkles", color: .blue)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(tr("cache_clear_only"))
-                                .foregroundStyle(.primary)
-                            Text(tr("cache_clear_only_desc"))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                ForEach(StorageCategory.allCases) { cat in
+                    let isChecked = selectedCategories.contains(cat)
+                    let catBytes = bytes(for: cat)
+                    let pct = Int((Double(catBytes) / Double(totalChartBytes) * 100).rounded())
+
+                    Button {
+                        withAnimation(NVSpring.snappy) {
+                            if isChecked {
+                                selectedCategories.remove(cat)
+                            } else {
+                                selectedCategories.insert(cat)
+                            }
+                            highlightedCategory = cat
                         }
-                    }
-                }
+                        HapticsManager.shared.select()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 21))
+                                .foregroundStyle(isChecked ? cat.color : Color.secondary.opacity(0.45))
 
-                Button {
-                    Task {
-                        await appState.privacy.clearCookiesOnly()
-                        appState.showToast(tr("cookies_cleared_toast"))
-                        await reloadStats()
-                    }
-                } label: {
-                    HStack(spacing: 12) {
-                        NVSettingsIcon(symbol: "key.slash.fill", color: .orange)
-                        Text(tr("cache_clear_cookies"))
-                            .foregroundStyle(.primary)
-                    }
-                }
+                            Circle()
+                                .fill(cat.color)
+                                .frame(width: 10, height: 10)
 
-                Button {
-                    Task {
-                        await appState.privacy.clearSiteStorageOnly()
-                        appState.showToast(tr("storage_cleared_toast"))
-                        await reloadStats()
-                    }
-                } label: {
-                    HStack(spacing: 12) {
-                        NVSettingsIcon(symbol: "cylinder.split.1x2.fill", color: .purple)
-                        Text(tr("cache_clear_storage"))
-                            .foregroundStyle(.primary)
-                    }
-                }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(label(for: cat))
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                if cat == .webCache {
+                                    Text(tr("cache_clear_only_desc"))
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
 
-                Button {
-                    appState.history.removeAll()
-                    appState.saveState()
-                    HapticsManager.shared.success()
-                    appState.showToast(tr("history_cleared_toast"))
-                } label: {
-                    HStack(spacing: 12) {
-                        NVSettingsIcon(symbol: "clock.arrow.circlepath", color: .teal)
-                        HStack {
-                            Text(tr("cache_clear_history"))
-                                .foregroundStyle(.primary)
                             Spacer()
-                            Text("\(appState.history.count)")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+
+                            VStack(alignment: .trailing, spacing: 1) {
+                                Text(PrivacyManager.StorageBreakdown.format(catBytes))
+                                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(.primary)
+                                Text("\(pct)%")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
                         }
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                }
+
+                // Downloads Readout Row (not auto-wiped to protect user files)
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.green)
+                    Circle().fill(Color.green).frame(width: 10, height: 10)
+                    Text(tr("cache_downloads_size"))
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    Text(PrivacyManager.StorageBreakdown.format(breakdown.downloadsBytes))
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
 
                 Button(role: .destructive) {
@@ -709,33 +865,36 @@ struct CacheDataManagerView: View {
         }
     }
 
+    private func clearSelectedCategories() async {
+        if selectedCategories.contains(.webCache) || selectedCategories.contains(.appCache) {
+            await appState.privacy.clearCacheOnly()
+            webManager.thumbnails.removeAll()
+        }
+        if selectedCategories.contains(.cookies) {
+            await appState.privacy.clearCookiesOnly()
+        }
+        if selectedCategories.contains(.siteData) {
+            await appState.privacy.clearSiteStorageOnly()
+        }
+        if selectedCategories.contains(.history) {
+            appState.history.removeAll()
+            appState.saveState()
+        }
+        HapticsManager.shared.success()
+        appState.showToast(tr("storage_selected_cleared"))
+        await reloadStats()
+    }
+
     private func reloadStats() async {
         isLoading = true
+        chartAnimated = false
         async let b = appState.privacy.computeStorageBreakdown()
         async let r = appState.privacy.fetchWebsiteDataRecords()
         breakdown = await b
         records = await r
         isLoading = false
-    }
-
-    private func storageStatBox(title: String, value: String, icon: String, color: Color) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(color)
-            Text(value)
-                .font(.subheadline.bold().monospacedDigit())
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+        withAnimation(.spring(response: 0.6, dampingFraction: 0.82)) {
+            chartAnimated = true
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .padding(.horizontal, 6)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }

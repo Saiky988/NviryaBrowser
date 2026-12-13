@@ -42,7 +42,7 @@ struct NviryaBrowserApp: App {
                         .zIndex(999)
                 }
             }
-            .preferredColorScheme(effectiveColorScheme)
+            .preferredColorScheme(appState.settings.theme.colorScheme)
             .tint(appState.settings.accent.color)
             .onAppear {
                 webManager.appState = appState
@@ -72,6 +72,9 @@ struct NviryaBrowserApp: App {
                 if newPhase == .background {
                     appState.recordBackgroundTimestamp()
                     appState.saveState()
+                    if appState.settings.backgroundKeepAliveEnabled {
+                        webManager.handleAppDidEnterBackground()
+                    }
                     if appState.settings.lockPrivateTabsWithFaceID {
                         appState.privacy.lockPrivateBrowsing()
                     }
@@ -109,22 +112,6 @@ struct NviryaBrowserApp: App {
                 .keyboardShortcut("t", modifiers: [.command, .shift])
             }
         }
-    }
-
-    /// Adapts iOS status bar (clock/battery) and home indicator contrast to the live webpage's theme color
-    /// while keeping Sheets, Tab Switcher, Onboarding, and Start Page aligned with the user's app theme.
-    private var effectiveColorScheme: ColorScheme? {
-        let isBrowsingWebPage = appState.activeTab?.isStartPage == false
-            && !appState.isSplitViewEnabled
-            && appState.activeSheet == nil
-            && appState.activeCover == nil
-            && !showOnboarding
-            && !showSplash
-            && !appState.isRestartingInterface
-        if isBrowsingWebPage, let isDark = webManager.activePageIsDark {
-            return isDark ? .dark : .light
-        }
-        return appState.settings.theme.colorScheme
     }
 
     private func handleIncomingURL(_ url: URL) {

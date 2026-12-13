@@ -43,16 +43,23 @@ final class PrivacyManager: ObservableObject {
     }
 
     struct StorageBreakdown {
-        var totalCacheBytes: Int64 = 0
-        var urlCacheBytes: Int64 = 0
+        var webCacheBytes: Int64 = 0
+        var appCacheBytes: Int64 = 0
+        var siteDataBytes: Int64 = 0
         var downloadsBytes: Int64 = 0
+        var historyStateBytes: Int64 = 0
         var websiteCount: Int = 0
 
-        var formattedTotalCache: String {
-            ByteCountFormatter.string(fromByteCount: max(0, totalCacheBytes), countStyle: .file)
+        var totalBytes: Int64 {
+            webCacheBytes + appCacheBytes + siteDataBytes + downloadsBytes + historyStateBytes
         }
-        var formattedDownloads: String {
-            ByteCountFormatter.string(fromByteCount: max(0, downloadsBytes), countStyle: .file)
+
+        var formattedTotal: String {
+            ByteCountFormatter.string(fromByteCount: max(0, totalBytes), countStyle: .file)
+        }
+
+        static func format(_ bytes: Int64) -> String {
+            ByteCountFormatter.string(fromByteCount: max(0, bytes), countStyle: .file)
         }
     }
 
@@ -82,13 +89,23 @@ final class PrivacyManager: ObservableObject {
         let docsURL = fm.urls(for: .documentDirectory, in: .userDomainMask).first
 
         let cachesDirSize = cachesURL.map { Self.directorySize(at: $0) } ?? 0
-        let webkitCacheSize = libraryURL.map { Self.directorySize(at: $0.appendingPathComponent("WebKit")) } ?? 0
+        let webkitRoot = libraryURL?.appendingPathComponent("WebKit")
+        let webkitWebsiteData = webkitRoot.map { Self.directorySize(at: $0.appendingPathComponent("WebsiteData")) } ?? 0
+        let webkitTotal = webkitRoot.map { Self.directorySize(at: $0) } ?? 0
+        let cookiesSize = libraryURL.map { Self.directorySize(at: $0.appendingPathComponent("Cookies")) } ?? 0
         let downloadsSize = docsURL.map { Self.directorySize(at: $0.appendingPathComponent("Downloads")) } ?? 0
+        let prefsSize = libraryURL.map { Self.directorySize(at: $0.appendingPathComponent("Preferences")) } ?? 0
+
+        let webCache = max(urlCacheBytes, max(0, webkitTotal - webkitWebsiteData))
+        let siteData = webkitWebsiteData + cookiesSize
+        let appCache = cachesDirSize
 
         return StorageBreakdown(
-            totalCacheBytes: max(urlCacheBytes, cachesDirSize) + webkitCacheSize,
-            urlCacheBytes: urlCacheBytes,
+            webCacheBytes: webCache,
+            appCacheBytes: appCache,
+            siteDataBytes: siteData,
             downloadsBytes: downloadsSize,
+            historyStateBytes: prefsSize,
             websiteCount: records.count
         )
     }

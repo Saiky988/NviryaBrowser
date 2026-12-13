@@ -2,6 +2,7 @@ import SwiftUI
 import WebKit
 import UIKit
 import AVFoundation
+import MediaPlayer
 
 /// Manages pooled WKWebView instances per tab, JS bridge messages, DevTools streams,
 /// live thumbnails, Element Picker, Reader Mode, Screenshots, and WebArchive exports.
@@ -61,13 +62,15 @@ final class WebViewManager: NSObject, ObservableObject {
         return txt
     }()
 
-    /// Keeps YouTube / web audio and countdown timers alive when switching tabs or locking screen
-    /// whenever `window.__nviryaKeepAlive` is true.
+    /// Keeps YouTube / web audio and countdown timers alive even when exiting the app or locking the screen.
+    /// Tracks playing HTML5 `<video>` / `<audio>` elements and provides `__nviryaResumeBackgroundMedia()`
+    /// to counter WebKit's automatic background video pause on iOS.
     private static let backgroundKeepAliveScript: String = #"""
     (function() {
         if (window.__nviryaKeepAliveInstalled) return;
         window.__nviryaKeepAliveInstalled = true;
         window.__nviryaKeepAlive = true;
+        window.__nviryaWasPlaying = false;
         try {
             var origHiddenDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
             var origVisDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
@@ -88,6 +91,7 @@ final class WebViewManager: NSObject, ObservableObject {
                 get: function() { return window.__nviryaKeepAlive ? 'visible' : document.visibilityState; }
             });
         } catch (e) {}
+
         var blockWhenKeepAlive = function(e) {
             if (window.__nviryaKeepAlive) {
                 e.stopImmediatePropagation();
@@ -96,8 +100,59 @@ final class WebViewManager: NSObject, ObservableObject {
         document.addEventListener('visibilitychange', blockWhenKeepAlive, true);
         document.addEventListener('webkitvisibilitychange', blockWhenKeepAlive, true);
         window.addEventListener('blur', blockWhenKeepAlive, true);
+        window.addEventListener('pagehide', blockWhenKeepAlive, true);
+
+        document.addEventListener('play', function(e) {
+            if (e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
+                window.__nviryaLastMedia = e.target;
+                window.__nviryaWasPlaying = true;
+                e.target.setAttribute('data-nvirya-playing', '1');
+            }
+        }, true);
+
+        document.addEventListener('pause', function(e) {
+            if (e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
+                if (!window.__nviryaBackgrounding) {
+                    window.__nviryaWasPlaying = false;
+                    e.target.removeAttribute('data-nvirya-playing');
+                }
+            }
+        }, true);
+
+        window.__nviryaResumeBackgroundMedia = function() {
+            if (!window.__nviryaKeepAlive) return false;
+            window.__nviryaBackgrounding = true;
+            var resumed = false;
+            try {
+                var nodes = document.querySelectorAll('video, audio');
+                for (var i = 0; i < nodes.length; i++) {
+                    var m = nodes[i];
+                    if (m.getAttribute('data-nvirya-playing') === '1' || (window.__nviryaWasPlaying && m === window.__nviryaLastMedia)) {
+                        if (m.paused && !m.ended) {
+                            var p = m.play();
+                            if (p && p.catch) p.catch(function(){});
+                        }
+                        resumed = true;
+                    }
+                }
+            } catch (e) {}
+            setTimeout(function() { window.__nviryaBackgrounding = false; }, 1200);
+            return resumed;
+        };
+
+        window.__nviryaControlMedia = function(cmd) {
+            var m = window.__nviryaLastMedia || document.querySelector('video, audio');
+            if (!m) return;
+            if (cmd === 'play') { m.setAttribute('data-nvirya-playing', '1'); window.__nviryaWasPlaying = true; var p = m.play(); if (p && p.catch) p.catch(function(){}); }
+            else if (cmd === 'pause') { window.__nviryaWasPlaying = false; m.removeAttribute('data-nvirya-playing'); m.pause(); }
+            else if (cmd === 'toggle') { if (m.paused) { window.__nviryaControlMedia('play'); } else { window.__nviryaControlMedia('pause'); } }
+            else if (cmd === 'next') { var btn = document.querySelector('.ytp-next-button, button[aria-label*="Next"], button[aria-label*="Tiếp"]'); if (btn) btn.click(); else m.currentTime = Math.min(m.duration || m.currentTime + 15, m.currentTime + 15); }
+            else if (cmd === 'prev') { m.currentTime = Math.max(0, m.currentTime - 15); }
+        };
     })();
     """#
+
+    private var remoteCommandsRegistered: Bool = false
 
     func configureAudioSessionForBackground(enabled: Bool) {
         let session = AVAudioSession.sharedInstance()
@@ -105,12 +160,93 @@ final class WebViewManager: NSObject, ObservableObject {
             if enabled {
                 try session.setCategory(.playback, mode: .default, options: [])
                 try session.setActive(true)
+                registerRemoteMediaCommandsIfNeeded()
             } else {
                 try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
             }
         } catch {}
         for wv in webViews.values {
             wv.evaluateJavaScript("window.__nviryaKeepAlive = \(enabled ? "true" : "false");", completionHandler: nil)
+        }
+    }
+
+    private func registerRemoteMediaCommandsIfNeeded() {
+        guard !remoteCommandsRegistered else { return }
+        remoteCommandsRegistered = true
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.isEnabled = true
+        center.pauseCommand.isEnabled = true
+        center.togglePlayPauseCommand.isEnabled = true
+        center.nextTrackCommand.isEnabled = true
+        center.previousTrackCommand.isEnabled = true
+
+        center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.dispatchMediaCommand("play") }
+            return .success
+        }
+        center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.dispatchMediaCommand("pause") }
+            return .success
+        }
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.dispatchMediaCommand("toggle") }
+            return .success
+        }
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.dispatchMediaCommand("next") }
+            return .success
+        }
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.dispatchMediaCommand("prev") }
+            return .success
+        }
+    }
+
+    private func dispatchMediaCommand(_ cmd: String) {
+        for wv in webViews.values {
+            wv.evaluateJavaScript("window.__nviryaControlMedia && window.__nviryaControlMedia('\(cmd)');", completionHandler: nil)
+        }
+    }
+
+    /// Called when the app transitions to `.background` (swipe home or lock screen).
+    /// Keeps AVAudioSession active, updates Lock Screen Now Playing info, and auto-resumes
+    /// any playing HTML5 video/audio that iOS WebKit tries to pause on background entry.
+    func handleAppDidEnterBackground() {
+        guard appState?.settings.backgroundKeepAliveEnabled == true else { return }
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [])
+        try? session.setActive(true)
+        registerRemoteMediaCommandsIfNeeded()
+
+        if let active = appState?.activeTab, !active.isStartPage {
+            var info: [String: Any] = [
+                MPMediaItemPropertyTitle: active.title.isEmpty ? active.host : active.title,
+                MPMediaItemPropertyArtist: active.host.isEmpty ? "Nvirya Browser" : active.host,
+                MPNowPlayingInfoPropertyPlaybackRate: 1.0
+            ]
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        }
+
+        var bgTaskID: UIBackgroundTaskIdentifier = .invalid
+        bgTaskID = UIApplication.shared.beginBackgroundTask(withName: "NviryaBackgroundMediaResume") {
+            UIApplication.shared.endBackgroundTask(bgTaskID)
+            bgTaskID = .invalid
+        }
+
+        let resumeAll: () -> Void = { [weak self] in
+            guard let self else { return }
+            for wv in self.webViews.values {
+                wv.evaluateJavaScript("window.__nviryaResumeBackgroundMedia && window.__nviryaResumeBackgroundMedia();", completionHandler: nil)
+            }
+        }
+        resumeAll()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { resumeAll() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            resumeAll()
+            if bgTaskID != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTaskID)
+                bgTaskID = .invalid
+            }
         }
     }
 

@@ -200,7 +200,15 @@ enum L10n {
             "cache_cleared_toast": "Cache cleared (logins kept)",
             "cookies_cleared_toast": "Cookies & sessions cleared",
             "storage_cleared_toast": "LocalStorage & IndexedDB cleared",
-            "history_cleared_toast": "Browsing history cleared"
+            "history_cleared_toast": "Browsing history cleared",
+            "storage_used": "Storage Used",
+            "storage_clear_selected": "Clear Selected",
+            "storage_cat_webcache": "WebKit & Page Cache",
+            "storage_cat_appcache": "App & Media Cache",
+            "storage_cat_cookies": "Cookies & Logins",
+            "storage_cat_sitedata": "Site Storage & DB",
+            "storage_cat_history": "History & Tabs State",
+            "storage_selected_cleared": "Selected data cleared"
         ],
         "vi": [
             "search_placeholder": "Tìm kiếm hoặc nhập địa chỉ web",
@@ -360,7 +368,15 @@ enum L10n {
             "cache_cleared_toast": "Đã xóa Cache (vẫn giữ đăng nhập)",
             "cookies_cleared_toast": "Đã xóa Cookie & phiên đăng nhập",
             "storage_cleared_toast": "Đã xóa LocalStorage & IndexedDB",
-            "history_cleared_toast": "Đã xóa lịch sử duyệt web"
+            "history_cleared_toast": "Đã xóa lịch sử duyệt web",
+            "storage_used": "Dung lượng đã dùng",
+            "storage_clear_selected": "Xóa mục đã chọn",
+            "storage_cat_webcache": "Cache trình duyệt & Web",
+            "storage_cat_appcache": "Bộ đệm ứng dụng & Ảnh",
+            "storage_cat_cookies": "Cookie & Phiên đăng nhập",
+            "storage_cat_sitedata": "Dữ liệu web & IndexedDB",
+            "storage_cat_history": "Lịch sử duyệt web",
+            "storage_selected_cleared": "Đã xóa các mục dữ liệu đã chọn"
         ],
         "zh": [
             "search_placeholder": "搜索或输入网址",
@@ -520,7 +536,15 @@ enum L10n {
             "cache_cleared_toast": "已清除缓存（登录状态已保留）",
             "cookies_cleared_toast": "已清除 Cookie 与会话",
             "storage_cleared_toast": "已清除 LocalStorage 与 IndexedDB",
-            "history_cleared_toast": "已清除浏览历史"
+            "history_cleared_toast": "已清除浏览历史",
+            "storage_used": "已用存储空间",
+            "storage_clear_selected": "清除所选项目",
+            "storage_cat_webcache": "网页与 WebKit 缓存",
+            "storage_cat_appcache": "应用与图片缓存",
+            "storage_cat_cookies": "Cookie 与登录会话",
+            "storage_cat_sitedata": "网站存储与数据库",
+            "storage_cat_history": "浏览历史记录",
+            "storage_selected_cleared": "已清除所选数据"
         ]
     ]
 }

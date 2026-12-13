@@ -226,6 +226,7 @@ private struct BrowserCanvasView: View {
                 } else if appState.settings.toolbarPosition == .top && !appState.isSplitViewEnabled {
                     if webManager.isToolbarHiddenByScroll && appState.activeTab?.isStartPage == false {
                         TopCompactDomainHeaderView(backgroundColor: chromeBackgroundColor)
+                            .environment(\.colorScheme, chromeColorScheme ?? currentColorScheme)
                             .transition(.opacity)
                     } else {
                         UnifiedCompactBarView(onShare: onShare)
@@ -233,6 +234,7 @@ private struct BrowserCanvasView: View {
                             .padding(.bottom, 6)
                             .background(chromeBackgroundColor.ignoresSafeArea(edges: .top))
                             .overlay(alignment: .bottom) { NVDivider() }
+                            .environment(\.colorScheme, chromeColorScheme ?? currentColorScheme)
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
                 }
@@ -268,6 +270,7 @@ private struct BrowserCanvasView: View {
                 if !appState.settings.isDesktopWindowMode && appState.settings.toolbarPosition == .bottom && !appState.isSplitViewEnabled && !webManager.isElementPickerActive {
                     if webManager.isToolbarHiddenByScroll && appState.activeTab?.isStartPage == false {
                         BottomCompactDomainFooterView(backgroundColor: chromeBackgroundColor)
+                            .environment(\.colorScheme, chromeColorScheme ?? currentColorScheme)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
                         UnifiedCompactBarView(onShare: onShare)
@@ -275,6 +278,7 @@ private struct BrowserCanvasView: View {
                             .padding(.bottom, 6)
                             .background(chromeBackgroundColor.ignoresSafeArea(edges: .bottom))
                             .overlay(alignment: .top) { NVDivider() }
+                            .environment(\.colorScheme, chromeColorScheme ?? currentColorScheme)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
