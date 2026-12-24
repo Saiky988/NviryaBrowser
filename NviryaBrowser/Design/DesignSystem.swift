@@ -204,27 +204,27 @@ struct NVRowIcon: View {
     }
 }
 
-// MARK: - Chrome-Style Minimal Launch Splash (Exact 1:1 Match with UILaunchScreen)
+// MARK: - Chrome-Style Minimal Launch Splash (Exact 1:1 Match with LaunchScreen.storyboard)
 
 struct NVSplashOverlayView: View {
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
         ZStack {
             Color("LaunchBackground")
                 .ignoresSafeArea()
 
+            // Centered in FULL screen (matches Storyboard root view centerX/centerY pixel-for-pixel)
             Image("LaunchLogo")
                 .resizable()
                 .scaledToFit()
                 .frame(width: 140, height: 140)
+                .ignoresSafeArea()
 
+            // Wordmark anchored 44pt above bottom safe area (matches Storyboard safeArea.bottom - 44)
             VStack {
                 Spacer()
                 Text("Nvism")
                     .font(.system(size: 28, weight: .semibold, design: .default))
-                    .tracking(0.3)
-                    .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.55) : Color.black.opacity(0.38))
+                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
                     .padding(.bottom, 44)
             }
         }

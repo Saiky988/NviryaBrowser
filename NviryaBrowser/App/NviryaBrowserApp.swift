@@ -48,14 +48,20 @@ struct NviryaBrowserApp: App {
                 webManager.appState = appState
                 webManager.syncActiveState(for: appState.activeTabID)
                 webManager.configureAudioSessionForBackground(enabled: appState.settings.backgroundKeepAliveEnabled)
+                appState.privacy.applyCacheLimits(limitMB: appState.settings.cacheLimitMB)
+                if appState.settings.autoTrimCacheEnabled {
+                    Task {
+                        await appState.privacy.autoTrimCacheIfNeeded(limitMB: appState.settings.cacheLimitMB)
+                    }
+                }
                 if appState.settings.isDesktopWindowMode {
                     OrientationManager.applyDesktopMode(true)
                 }
                 Task {
                     _ = await webManager.checkAndApplyAdGuardOTA(force: false)
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    withAnimation(.easeOut(duration: 0.24)) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                    withAnimation(.easeOut(duration: 0.22)) {
                         showSplash = false
                     }
                     if !appState.settings.hasAcceptedOnboarding {

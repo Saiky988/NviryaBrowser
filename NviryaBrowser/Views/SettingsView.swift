@@ -637,6 +637,83 @@ struct CacheDataManagerView: View {
                 .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
             }
 
+            // Auto Cache Limit & Optimization Card
+            Section(tr("cache_auto_title")) {
+                Picker(selection: $appState.settings.cacheLimitMB) {
+                    Text("50 MB").tag(50)
+                    Text("100 MB").tag(100)
+                    Text("200 MB").tag(200)
+                    Text("500 MB").tag(500)
+                    Text(tr("cache_limit_unlimited")).tag(0)
+                } label: {
+                    HStack(spacing: 12) {
+                        NVRowIcon(symbol: "gauge.with.dots.needle.67percent", tint: .secondary)
+                        Text(tr("cache_limit_label"))
+                    }
+                }
+                .onChange(of: appState.settings.cacheLimitMB) { _, newLimit in
+                    appState.privacy.applyCacheLimits(limitMB: newLimit)
+                    appState.saveState()
+                }
+
+                Toggle(isOn: $appState.settings.autoTrimCacheEnabled) {
+                    HStack(spacing: 12) {
+                        NVRowIcon(symbol: "sparkles", tint: .secondary)
+                        Text(tr("cache_auto_trim"))
+                    }
+                }
+                .onChange(of: appState.settings.autoTrimCacheEnabled) { _, _ in
+                    appState.saveState()
+                }
+
+                if appState.settings.cacheLimitMB > 0 {
+                    let cacheMB = Double(breakdown.webCacheBytes + breakdown.appCacheBytes) / (1024 * 1024)
+                    let ratio = cacheMB / Double(appState.settings.cacheLimitMB)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(ratio > 0.85 ? tr("cache_near_limit") : tr("cache_within_limit"))
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(ratio > 0.85 ? Color.orange : Color.secondary)
+                            Spacer()
+                            Text(String(format: "%.1f / %d MB", cacheMB, appState.settings.cacheLimitMB))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        ProgressView(value: min(1.0, max(0.0, ratio)))
+                            .tint(ratio > 0.85 ? Color.orange : appState.settings.accent.color)
+                    }
+                    .padding(.vertical, 2)
+                }
+
+                Button {
+                    Task {
+                        await appState.privacy.clearCacheOnly()
+                        await appState.privacy.clearAppCacheOnly()
+                        webManager.thumbnails.removeAll()
+                        appState.showToast(tr("cache_optimized_toast"))
+                        await reloadStats()
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        NVRowIcon(symbol: "bolt.circle", tint: appState.settings.accent.color)
+                        Text(tr("cache_optimize_now"))
+                            .foregroundStyle(appState.settings.accent.color)
+                            .fontWeight(.medium)
+                    }
+                }
+            }
+
+            // Quick Clear by Time Range
+            Section(tr("cache_quick_range")) {
+                HStack(spacing: 8) {
+                    rangeButton(tr("cache_range_1h"), since: Date().addingTimeInterval(-3600))
+                    rangeButton(tr("cache_range_24h"), since: Date().addingTimeInterval(-86400))
+                    rangeButton(tr("cache_range_7d"), since: Date().addingTimeInterval(-604800))
+                    rangeButton(tr("cache_range_all"), since: .distantPast)
+                }
+                .padding(.vertical, 2)
+            }
+
             Section {
                 ForEach(StorageCategory.allCases) { cat in
                     let checked = selectedCategories.contains(cat)
@@ -744,6 +821,24 @@ struct CacheDataManagerView: View {
                 }
             }
         }
+    }
+
+    private func rangeButton(_ title: String, since: Date) -> some View {
+        Button {
+            Task {
+                await appState.privacy.clearCache(modifiedSince: since)
+                appState.showToast(tr("cache_cleared_toast"))
+                await reloadStats()
+            }
+        } label: {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .background(NVColor.pill, in: Capsule())
+        }
+        .buttonStyle(NVSpringButtonStyle())
     }
 
     private func clearSelectedCategories() async {

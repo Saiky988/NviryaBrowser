@@ -498,6 +498,13 @@ struct ViewportMetrics: Equatable {
 
 // MARK: - Settings & Portable Config (#132)
 
+struct SavedAccount: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var name: String
+    var email: String
+    var avatarURL: String
+}
+
 struct BrowserSettings: Codable, Equatable {
     var theme: ThemePreference = .system
     var accent: AccentPreset = .blue
@@ -546,6 +553,9 @@ struct BrowserSettings: Codable, Equatable {
     var accountName: String = ""
     var accountEmail: String = ""
     var accountAvatarURL: String = ""
+    var savedAccounts: [SavedAccount] = []
+    var cacheLimitMB: Int = 100
+    var autoTrimCacheEnabled: Bool = true
 
     init() {}
 
@@ -598,6 +608,9 @@ struct BrowserSettings: Codable, Equatable {
         accountName = try c.decodeIfPresent(String.self, forKey: .accountName) ?? ""
         accountEmail = try c.decodeIfPresent(String.self, forKey: .accountEmail) ?? ""
         accountAvatarURL = try c.decodeIfPresent(String.self, forKey: .accountAvatarURL) ?? ""
+        savedAccounts = try c.decodeIfPresent([SavedAccount].self, forKey: .savedAccounts) ?? []
+        cacheLimitMB = try c.decodeIfPresent(Int.self, forKey: .cacheLimitMB) ?? 100
+        autoTrimCacheEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoTrimCacheEnabled) ?? true
     }
 }
 

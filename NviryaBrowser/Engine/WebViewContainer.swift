@@ -1035,10 +1035,25 @@ final class WebViewManager: NSObject, ObservableObject {
     func captureThumbnail(for tabID: UUID) {
         guard let wv = webViews[tabID], wv.bounds.width > 10 else { return }
         let cfg = WKSnapshotConfiguration()
-        cfg.snapshotWidth = 360
+        cfg.snapshotWidth = 260
         wv.takeSnapshot(with: cfg) { [weak self] img, _ in
+            guard let img else { return }
+            // Compress thumbnail to lightweight JPEG to prevent memory bloat
+            let compact: UIImage = {
+                if let jpeg = img.jpegData(compressionQuality: 0.55), let small = UIImage(data: jpeg) {
+                    return small
+                }
+                return img
+            }()
             Task { @MainActor in
-                if let img { self?.thumbnails[tabID] = img }
+                guard let self else { return }
+                self.thumbnails[tabID] = compact
+                if self.thumbnails.count > 25, let appState = self.appState {
+                    let activeSet = Set(appState.tabs.sorted { $0.lastAccessed > $1.lastAccessed }.prefix(25).map(\.id))
+                    for key in Array(self.thumbnails.keys) where !activeSet.contains(key) {
+                        self.thumbnails.removeValue(forKey: key)
+                    }
+                }
             }
         }
     }

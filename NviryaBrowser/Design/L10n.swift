@@ -308,7 +308,22 @@ enum L10n {
             "apply": "Apply",
             "pull_new_tab": "New Tab",
             "pull_reload": "Reload",
-            "pull_close_tab": "Close Tab"
+            "pull_close_tab": "Close Tab",
+            "cache_auto_title": "Cache Management",
+            "cache_limit_label": "Max Cache Limit",
+            "cache_limit_unlimited": "Off",
+            "cache_auto_trim": "Auto-Clean Over Limit",
+            "cache_optimize_now": "Optimize Now",
+            "cache_quick_range": "Quick Clear Cache",
+            "cache_range_1h": "1h",
+            "cache_range_24h": "24h",
+            "cache_range_7d": "7d",
+            "cache_range_all": "All",
+            "cache_optimized_toast": "Optimized",
+            "cache_near_limit": "Approaching limit",
+            "cache_within_limit": "Healthy",
+            "account_saved_list": "Saved Accounts",
+            "account_add_google": "Add Google Account"
         ],
         "vi": [
             "lang_system": "Hệ thống",
@@ -574,7 +589,22 @@ enum L10n {
             "apply": "Áp dụng",
             "pull_new_tab": "Thẻ mới",
             "pull_reload": "Tải lại",
-            "pull_close_tab": "Đóng thẻ"
+            "pull_close_tab": "Đóng thẻ",
+            "cache_auto_title": "Tối ưu tự động",
+            "cache_limit_label": "Giới hạn Cache tối đa",
+            "cache_limit_unlimited": "Tắt",
+            "cache_auto_trim": "Tự dọn khi vượt mức",
+            "cache_optimize_now": "Tối ưu ngay",
+            "cache_quick_range": "Dọn cache theo thời gian",
+            "cache_range_1h": "1 giờ",
+            "cache_range_24h": "24 giờ",
+            "cache_range_7d": "7 ngày",
+            "cache_range_all": "Tất cả",
+            "cache_optimized_toast": "Đã tối ưu",
+            "cache_near_limit": "Gần đạt giới hạn",
+            "cache_within_limit": "Ổn định",
+            "account_saved_list": "Tài khoản đã lưu",
+            "account_add_google": "Thêm tài khoản Google"
         ]
     ]
 }

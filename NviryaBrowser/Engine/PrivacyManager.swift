@@ -127,6 +127,41 @@ final class PrivacyManager: ObservableObject {
         )
     }
 
+    func applyCacheLimits(limitMB: Int) {
+        let memoryCap = 12 * 1024 * 1024 // 12 MB RAM cap
+        let effectiveDiskMB = limitMB > 0 ? min(limitMB, 250) : 250
+        let diskCap = max(20, effectiveDiskMB / 2) * 1024 * 1024
+        URLCache.shared = URLCache(memoryCapacity: memoryCap, diskCapacity: diskCap, directory: nil)
+    }
+
+    @discardableResult
+    func autoTrimCacheIfNeeded(limitMB: Int) async -> Int64 {
+        guard limitMB > 0 else { return 0 }
+        let limitBytes = Int64(limitMB) * 1024 * 1024
+        let current = await computeStorageBreakdown()
+        let cacheTotal = current.webCacheBytes + current.appCacheBytes
+        guard cacheTotal > limitBytes else { return 0 }
+        await clearCacheOnly()
+        await clearAppCacheOnly()
+        let after = await computeStorageBreakdown()
+        return max(0, cacheTotal - (after.webCacheBytes + after.appCacheBytes))
+    }
+
+    func clearCache(modifiedSince date: Date) async {
+        let store = WKWebsiteDataStore.default()
+        let cacheTypes: Set<String> = [
+            WKWebsiteDataTypeDiskCache,
+            WKWebsiteDataTypeMemoryCache,
+            WKWebsiteDataTypeOfflineWebApplicationCache,
+            WKWebsiteDataTypeFetchCache
+        ]
+        await store.removeData(ofTypes: cacheTypes, modifiedSince: date)
+        if date <= Date.distantPast.addingTimeInterval(60) {
+            URLCache.shared.removeAllCachedResponses()
+        }
+        HapticsManager.shared.success()
+    }
+
     func clearCacheOnly() async {
         let store = WKWebsiteDataStore.default()
         let cacheTypes: Set<String> = [
