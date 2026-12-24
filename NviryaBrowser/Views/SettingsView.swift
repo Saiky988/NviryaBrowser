@@ -7,6 +7,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var pendingWallpaperImage: UIImage?
     @State private var showImportConfigAlert = false
     @State private var importConfigJSON = ""
     @State private var dohTestResult = ""
@@ -365,8 +366,30 @@ struct SettingsView: View {
                 Task {
                     if let data = try? await newItem.loadTransferable(type: Data.self),
                        let img = UIImage(data: data) {
-                        appState.saveHomeBackground(img)
+                        pendingWallpaperImage = img
                     }
+                    selectedPhotoItem = nil
+                }
+            }
+            .sheet(isPresented: Binding(
+                get: { pendingWallpaperImage != nil },
+                set: { if !$0 { pendingWallpaperImage = nil } }
+            )) {
+                if let img = pendingWallpaperImage {
+                    WallpaperPreviewSheet(
+                        image: img,
+                        dimAmount: appState.settings.homeBackgroundDim,
+                        lang: lang,
+                        onApply: { dim in
+                            appState.settings.homeBackgroundDim = dim
+                            appState.saveHomeBackground(img)
+                            pendingWallpaperImage = nil
+                            HapticsManager.shared.success()
+                        },
+                        onCancel: {
+                            pendingWallpaperImage = nil
+                        }
+                    )
                 }
             }
             .onChange(of: appState.settings) { _, updated in

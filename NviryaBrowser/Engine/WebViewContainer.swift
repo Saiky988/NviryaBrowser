@@ -1082,9 +1082,6 @@ final class WebViewManager: NSObject, ObservableObject {
     // MARK: - Live Webpage Theme Color Sampling (Full-Bleed Safe Area)
 
     func samplePageThemeColor(for webView: WKWebView, tabID: UUID) {
-        if let nativeTheme = webView.themeColor {
-            applyDetectedThemeColor(nativeTheme, bottomColor: nil, for: tabID, webView: webView)
-        }
         let js = #"""
         (function() {
             var cvs = document.createElement('canvas');
@@ -1098,15 +1095,14 @@ final class WebViewManager: NSObject, ObservableObject {
                     ctx.fillStyle = raw;
                     ctx.fillRect(0, 0, 1, 1);
                     var d = ctx.getImageData(0, 0, 1, 1).data;
-                    if (d[3] < 120) return null;
+                    if (d[3] < 200) return null;
                     return 'rgb(' + d[0] + ',' + d[1] + ',' + d[2] + ')';
                 } catch (e) { return null; }
             }
             function firstOpaque(nodes) {
                 for (var j = 0; j < nodes.length; j++) {
                     if (!nodes[j]) continue;
-                    var bg = getComputedStyle(nodes[j]).backgroundColor;
-                    var norm = normalizeCSSColor(bg);
+                    var norm = normalizeCSSColor(getComputedStyle(nodes[j]).backgroundColor);
                     if (norm) return norm;
                 }
                 return '';
@@ -1125,32 +1121,29 @@ final class WebViewManager: NSObject, ObservableObject {
             var w = Math.max(10, window.innerWidth || 375);
             var h = Math.max(10, window.innerHeight || 667);
 
-            // Top color: sample multiple points across top edge (handles oklch, display-p3, Tailwind v4, sticky dark headers)
-            var topColor = firstOpaque(chainAt(Math.floor(w / 2), 6))
-                || firstOpaque(chainAt(14, 6))
-                || firstOpaque(chainAt(Math.max(14, w - 14), 6));
-            if (!topColor) {
-                var metas = document.querySelectorAll('meta[name="theme-color"]');
-                for (var i = 0; i < metas.length; i++) {
-                    var content = metas[i].getAttribute('content');
-                    var normMeta = normalizeCSSColor(content && content.trim());
-                    if (normMeta) { topColor = normMeta; break; }
-                }
-            }
-            if (!topColor) {
-                topColor = firstOpaque([document.querySelector('header, nav'), document.body, document.documentElement]);
+            // 1. Prefer explicit <meta name="theme-color"> if present
+            var topColor = '';
+            var hasExplicitMeta = false;
+            var metas = document.querySelectorAll('meta[name="theme-color"]');
+            for (var i = 0; i < metas.length; i++) {
+                var content = metas[i].getAttribute('content');
+                var normMeta = normalizeCSSColor(content && content.trim());
+                if (normMeta) { topColor = normMeta; hasExplicitMeta = true; break; }
             }
 
-            // Bottom color: sample real bottom edge of viewport
-            var bottomColor = firstOpaque(chainAt(Math.floor(w / 2), Math.max(8, h - 8)))
-                || firstOpaque(chainAt(14, Math.max(8, h - 8)));
-            if (!bottomColor) {
-                bottomColor = firstOpaque([document.querySelector('footer, [role="tablist"], nav:last-of-type'), document.body, document.documentElement]);
+            // 2. Otherwise sample top bar / body DOM background consistently
+            if (!topColor) {
+                topColor = firstOpaque(chainAt(Math.floor(w / 2), 8))
+                    || firstOpaque(chainAt(20, 8))
+                    || firstOpaque([document.querySelector('header, nav'), document.body, document.documentElement]);
             }
-            if (!bottomColor) bottomColor = topColor;
-            if (!topColor) topColor = bottomColor;
 
-            return { top: topColor || '', bottom: bottomColor || '' };
+            // 3. Bottom edge color
+            var bottomColor = firstOpaque(chainAt(Math.floor(w / 2), Math.max(8, h - 10)))
+                || firstOpaque([document.querySelector('footer, [role="tablist"]'), document.body, document.documentElement])
+                || topColor;
+
+            return { top: topColor || '', bottom: bottomColor || '', hasMeta: hasExplicitMeta };
         })();
         """#
         webView.evaluateJavaScript(js) { [weak self] result, _ in
@@ -1161,11 +1154,12 @@ final class WebViewManager: NSObject, ObservableObject {
                 let botCol = (dict?["bottom"] as? String).flatMap { Self.parseCSSRGB($0) }
                 if let topCol {
                     self.applyDetectedThemeColor(topCol, bottomColor: botCol ?? topCol, for: tabID, webView: webView)
-                } else if let botCol {
-                    self.applyDetectedThemeColor(botCol, bottomColor: botCol, for: tabID, webView: webView)
+                } else if let nativeTheme = webView.themeColor {
+                    self.applyDetectedThemeColor(nativeTheme, bottomColor: nativeTheme, for: tabID, webView: webView)
+                } else {
+                    // Only snapshot rendered pixels as a last-resort fallback (eliminates JS vs pixel flicker!)
+                    self.sampleRenderedEdgePixels(for: webView, tabID: tabID)
                 }
-                // Always verify with real rendered pixel snapshot for gradients / dark images / backdrop-blur headers!
-                self.sampleRenderedEdgePixels(for: webView, tabID: tabID)
             }
         }
     }
@@ -1232,18 +1226,39 @@ final class WebViewManager: NSObject, ObservableObject {
         return UIColor(red: rSum / count, green: gSum / count, blue: bSum / count, alpha: 1.0)
     }
 
+    private static func colorsAreClose(_ a: UIColor?, _ b: UIColor?, threshold: CGFloat = 0.035) -> Bool {
+        guard let a, let b else { return false }
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+        a.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+        b.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        return abs(r1 - r2) < threshold && abs(g1 - g2) < threshold && abs(b1 - b2) < threshold
+    }
+
     private func applyDetectedThemeColor(_ color: UIColor, bottomColor: UIColor? = nil, for tabID: UUID, webView: WKWebView) {
-        tabThemeColors[tabID] = color
         let resolvedBottom = bottomColor ?? tabBottomThemeColors[tabID] ?? color
-        tabBottomThemeColors[tabID] = resolvedBottom
-        webView.backgroundColor = color
-        webView.underPageBackgroundColor = color
+        let topChanged = !Self.colorsAreClose(tabThemeColors[tabID], color)
+        let botChanged = !Self.colorsAreClose(tabBottomThemeColors[tabID], resolvedBottom)
+        guard topChanged || botChanged else { return }
+
+        if topChanged {
+            tabThemeColors[tabID] = color
+            webView.backgroundColor = color
+            webView.underPageBackgroundColor = color
+        }
+        if botChanged {
+            tabBottomThemeColors[tabID] = resolvedBottom
+        }
         if appState?.activeTabID == tabID,
            appState?.tabs.first(where: { $0.id == tabID })?.isStartPage == false {
-            activePageThemeColor = color
-            activePageIsDark = Self.isDarkUIColor(color)
-            activePageBottomColor = resolvedBottom
-            activePageBottomIsDark = Self.isDarkUIColor(resolvedBottom)
+            if topChanged || activePageThemeColor == nil {
+                activePageThemeColor = color
+                activePageIsDark = Self.isDarkUIColor(color)
+            }
+            if botChanged || activePageBottomColor == nil {
+                activePageBottomColor = resolvedBottom
+                activePageBottomIsDark = Self.isDarkUIColor(resolvedBottom)
+            }
         }
     }
 
@@ -1431,7 +1446,7 @@ extension WebViewManager: WKScriptMessageHandler {
 
             case "themeColorMaybeChanged":
                 let now = Date().timeIntervalSinceReferenceDate
-                if now - self.lastThemeSampleTime >= 0.25,
+                if now - self.lastThemeSampleTime >= 0.65,
                    let match = self.webViews.first(where: { $0.value.configuration.userContentController === userContentController }) {
                     self.lastThemeSampleTime = now
                     self.samplePageThemeColor(for: match.value, tabID: match.key)
@@ -1546,11 +1561,7 @@ extension WebViewManager: WKNavigationDelegate {
             webView.evaluateJavaScript("window.__nvirya && window.__nvirya.configure({ darkMode: true });")
         }
         samplePageThemeColor(for: webView, tabID: tabID)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self, weak webView] in
-            guard let self, let webView else { return }
-            self.samplePageThemeColor(for: webView, tabID: tabID)
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.15) { [weak self, weak webView] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self, weak webView] in
             guard let self, let webView else { return }
             self.samplePageThemeColor(for: webView, tabID: tabID)
         }

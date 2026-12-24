@@ -38,7 +38,7 @@ struct NviryaBrowserApp: App {
 
                 if showSplash || appState.isRestartingInterface {
                     NVSplashOverlayView()
-                        .transition(.opacity.combined(with: .scale(scale: 1.04)))
+                        .transition(.opacity)
                         .zIndex(999)
                 }
             }
@@ -54,8 +54,8 @@ struct NviryaBrowserApp: App {
                 Task {
                     _ = await webManager.checkAndApplyAdGuardOTA(force: false)
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.50) {
-                    withAnimation(.easeOut(duration: 0.28)) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    withAnimation(.easeOut(duration: 0.24)) {
                         showSplash = false
                     }
                     if !appState.settings.hasAcceptedOnboarding {

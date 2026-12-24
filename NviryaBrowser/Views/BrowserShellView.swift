@@ -119,6 +119,7 @@ private struct BrowserSheetRouterView: View {
         case .imageViewer(let url): ImageViewerSheet(imageURL: url)
         case .quickTranslate(let txt): QuickTranslateSheet(sourceText: txt)
         case .pageMenu: PageMenuSheetView(onShare: onShare)
+        case .account: AccountSheetView()
         case .privacyNotice: PrivacyNoticeDocumentView()
         case .termsOfUse: TermsOfUseDocumentView()
         }

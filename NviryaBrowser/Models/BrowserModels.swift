@@ -542,6 +542,10 @@ struct BrowserSettings: Codable, Equatable {
     var backgroundKeepAliveEnabled: Bool = true
     var maxBackgroundActiveTabs: Int = 3
     var tabSleepTimeoutMinutes: Int = 15
+    var homeBackgroundDim: Double = 0.35
+    var accountName: String = ""
+    var accountEmail: String = ""
+    var accountAvatarURL: String = ""
 
     init() {}
 
@@ -590,6 +594,10 @@ struct BrowserSettings: Codable, Equatable {
         backgroundKeepAliveEnabled = try c.decodeIfPresent(Bool.self, forKey: .backgroundKeepAliveEnabled) ?? true
         maxBackgroundActiveTabs = try c.decodeIfPresent(Int.self, forKey: .maxBackgroundActiveTabs) ?? 3
         tabSleepTimeoutMinutes = try c.decodeIfPresent(Int.self, forKey: .tabSleepTimeoutMinutes) ?? 15
+        homeBackgroundDim = try c.decodeIfPresent(Double.self, forKey: .homeBackgroundDim) ?? 0.35
+        accountName = try c.decodeIfPresent(String.self, forKey: .accountName) ?? ""
+        accountEmail = try c.decodeIfPresent(String.self, forKey: .accountEmail) ?? ""
+        accountAvatarURL = try c.decodeIfPresent(String.self, forKey: .accountAvatarURL) ?? ""
     }
 }
 

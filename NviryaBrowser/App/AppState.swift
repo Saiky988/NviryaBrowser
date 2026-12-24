@@ -60,6 +60,7 @@ final class AppState: ObservableObject {
         case imageViewer(URL)
         case quickTranslate(String)
         case pageMenu
+        case account
         case privacyNotice
         case termsOfUse
 
@@ -82,6 +83,7 @@ final class AppState: ObservableObject {
             case .imageViewer(let u): return "img:\(u.absoluteString)"
             case .quickTranslate(let t): return "tr:\(t)"
             case .pageMenu: return "pageMenu"
+            case .account: return "account"
             case .privacyNotice: return "privacyNotice"
             case .termsOfUse: return "termsOfUse"
             }

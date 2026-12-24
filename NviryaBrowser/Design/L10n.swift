@@ -294,7 +294,21 @@ enum L10n {
             "tab_groups": "Tab Groups",
             "search_or_url": "Search or enter URL",
             "private_mode": "Incognito",
-            "open_library": "Bookmarks & History"
+            "open_library": "Bookmarks & History",
+            "account_title": "Account",
+            "account_sign_in_google": "Sign in to Google",
+            "account_manage_google": "Manage Google Account",
+            "account_sync_profile": "Refresh from Google",
+            "account_sign_out": "Remove from Nvism",
+            "account_guest": "Guest",
+            "account_not_signed_in": "Sign in to sync your Google session across sites",
+            "account_local_edit": "Custom Profile",
+            "wallpaper_preview_title": "Wallpaper Preview",
+            "wallpaper_dim": "Dim Overlay",
+            "apply": "Apply",
+            "pull_new_tab": "New Tab",
+            "pull_reload": "Reload",
+            "pull_close_tab": "Close Tab"
         ],
         "vi": [
             "lang_system": "Hệ thống",
@@ -546,7 +560,21 @@ enum L10n {
             "tab_groups": "Nhóm thẻ",
             "search_or_url": "Tìm kiếm hoặc nhập URL",
             "private_mode": "Ẩn danh",
-            "open_library": "Dấu trang & Lịch sử"
+            "open_library": "Dấu trang & Lịch sử",
+            "account_title": "Tài khoản",
+            "account_sign_in_google": "Đăng nhập Google",
+            "account_manage_google": "Quản lý Tài khoản Google",
+            "account_sync_profile": "Làm mới từ Google",
+            "account_sign_out": "Gỡ khỏi Nvism",
+            "account_guest": "Khách",
+            "account_not_signed_in": "Đăng nhập để dùng chung phiên Google trên các trang",
+            "account_local_edit": "Hồ sơ tuỳ chỉnh",
+            "wallpaper_preview_title": "Xem trước ảnh nền",
+            "wallpaper_dim": "Độ tối lớp phủ",
+            "apply": "Áp dụng",
+            "pull_new_tab": "Thẻ mới",
+            "pull_reload": "Tải lại",
+            "pull_close_tab": "Đóng thẻ"
         ]
     ]
 }

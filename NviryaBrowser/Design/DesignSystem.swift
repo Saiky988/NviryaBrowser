@@ -204,12 +204,10 @@ struct NVRowIcon: View {
     }
 }
 
-// MARK: - Chrome-Style Minimal Launch Splash
+// MARK: - Chrome-Style Minimal Launch Splash (Exact 1:1 Match with UILaunchScreen)
 
 struct NVSplashOverlayView: View {
     @Environment(\.colorScheme) private var colorScheme
-    @State private var logoScale: CGFloat = 0.95
-    @State private var wordmarkOpacity: Double = 0.0
 
     var body: some View {
         ZStack {
@@ -219,23 +217,15 @@ struct NVSplashOverlayView: View {
             Image("LaunchLogo")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 108, height: 108)
-                .scaleEffect(logoScale)
+                .frame(width: 140, height: 140)
 
             VStack {
                 Spacer()
                 Text("Nvism")
-                    .font(.system(size: 24, weight: .medium, design: .default))
-                    .tracking(0.2)
-                    .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.45) : Color.black.opacity(0.32))
-                    .opacity(wordmarkOpacity)
-                    .padding(.bottom, 36)
-            }
-        }
-        .onAppear {
-            withAnimation(.easeOut(duration: 0.28)) {
-                logoScale = 1.0
-                wordmarkOpacity = 1.0
+                    .font(.system(size: 28, weight: .semibold, design: .default))
+                    .tracking(0.3)
+                    .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.55) : Color.black.opacity(0.38))
+                    .padding(.bottom, 44)
             }
         }
     }

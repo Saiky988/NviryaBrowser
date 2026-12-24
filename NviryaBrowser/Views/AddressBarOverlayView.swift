@@ -8,48 +8,54 @@ struct AddressBarOverlayView: View {
     @EnvironmentObject var webManager: WebViewManager
     @Environment(\.dismiss) private var dismiss
 
-    @State private var queryText: String = ""
+    @State private var queryText = ""
     @State private var suggestions: [String] = []
-    @State private var showQRScanner: Bool = false
+    @State private var showQRScanner = false
 
-    private func t(_ key: String) -> String {
+    private func tr(_ key: String) -> String {
         L10n.t(key, lang: appState.settings.language)
     }
+
+    private var accent: Color { appState.settings.accent.color }
 
     private var targetTab: BrowserTab? {
         let id = appState.addressBarTargetTabID ?? appState.activeTabID
         return appState.tabs.first(where: { $0.id == id })
     }
 
-    private var matchingBookmarks: [BookmarkItem] {
-        let q = queryText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return Array(appState.bookmarks.prefix(5)) }
-        return appState.bookmarks.filter {
-            $0.title.lowercased().contains(q) || $0.urlString.lowercased().contains(q)
-        }.prefix(5).map { $0 }
+    private var trimmedQuery: String {
+        queryText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var matchingHistory: [HistoryItem] {
-        let q = queryText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return Array(appState.history.prefix(8)) }
+        let q = trimmedQuery.lowercased()
+        if q.isEmpty { return Array(appState.history.prefix(8)) }
         return appState.history.filter {
             $0.title.lowercased().contains(q) || $0.urlString.lowercased().contains(q)
-        }.prefix(8).map { $0 }
+        }.prefix(6).map { $0 }
+    }
+
+    private var matchingBookmarks: [BookmarkItem] {
+        let q = trimmedQuery.lowercased()
+        guard !q.isEmpty else { return [] }
+        return appState.bookmarks.filter {
+            $0.title.lowercased().contains(q) || $0.urlString.lowercased().contains(q)
+        }.prefix(4).map { $0 }
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // Top Search Input Bar (Auto-Select-All so typing replaces old URL cleanly)
+                // Chrome Omnibox Top Input Row
                 HStack(spacing: 10) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 10) {
                         Image(systemName: looksLikeURL ? "globe" : "magnifyingglass")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(appState.settings.accent.color)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(.secondary)
 
                         SelectAllAddressField(
                             text: $queryText,
-                            placeholder: t("search_placeholder"),
+                            placeholder: tr("search_or_url"),
                             onSubmit: { submit(queryText) }
                         )
                         .frame(height: 24)
@@ -60,181 +66,158 @@ struct AddressBarOverlayView: View {
                                 suggestions = []
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
-                                    .font(.body)
-                                    .foregroundStyle(.secondary)
+                                    .font(.system(size: 17))
+                                    .foregroundStyle(.secondary.opacity(0.75))
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Button { showQRScanner = true } label: {
+                                Image(systemName: "qrcode.viewfinder")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(.primary.opacity(0.75))
                             }
                             .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+                    .frame(height: 44)
                     .background(NVColor.pill, in: Capsule())
 
-                    Button(t("cancel")) {
+                    Button(tr("cancel")) {
                         dismiss()
                     }
-                    .font(.subheadline.weight(.medium))
+                    .font(.system(size: 15))
+                    .foregroundStyle(.primary)
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 10)
+                .padding(.bottom, 8)
 
-                // Large Easy-to-Tap Quick Actions Strip (Scan QR, Paste & Go, Copy URL, Page QR)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        actionChip(title: t("scan_qr"), icon: "qrcode.viewfinder", tint: appState.settings.accent.color) {
-                            showQRScanner = true
-                        }
-                        if let paste = UIPasteboard.general.string, !paste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            actionChip(title: t("paste_go"), icon: "doc.on.clipboard") {
-                                submit(paste)
-                            }
-                        }
-                        if let currentURL = targetTab?.urlString, !currentURL.isEmpty {
-                            actionChip(title: t("copy_url"), icon: "link") {
-                                appState.copyToClipboard(currentURL, sourceHost: targetTab?.host ?? "")
-                                appState.showToast("URL copied")
-                            }
-                            actionChip(title: t("qr_code"), icon: "qrcode") {
-                                dismiss()
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                                    appState.showQRGeneratorURL = currentURL
+                // Clean Chrome Omnibox Results List
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 12) {
+                        if trimmedQuery.isEmpty {
+                            HStack(spacing: 8) {
+                                if let paste = UIPasteboard.general.string,
+                                   !paste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    quickPill(title: tr("paste_go"), icon: "doc.on.clipboard") {
+                                        submit(paste)
+                                    }
                                 }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 10)
-                    .padding(.bottom, 6)
-                }
-
-                // Search Engine Compact Bar
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(SearchEngine.allCases) { engine in
-                            let selected = appState.settings.searchEngine == engine
-                            Button {
-                                withAnimation(NVSpring.bouncy) {
-                                    appState.settings.searchEngine = engine
-                                    appState.saveState()
+                                if let currentURL = targetTab?.urlString, !currentURL.isEmpty {
+                                    quickPill(title: tr("copy_url"), icon: "link") {
+                                        appState.copyToClipboard(currentURL, sourceHost: targetTab?.host ?? "")
+                                        appState.showToast(tr("copied_clean_url"))
+                                    }
+                                    quickPill(title: tr("qr_code"), icon: "qrcode") {
+                                        dismiss()
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                                            appState.showQRGeneratorURL = currentURL
+                                        }
+                                    }
                                 }
-                                HapticsManager.shared.select()
-                            } label: {
-                                Text(engine.rawValue)
-                                    .font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 6)
-                                    .background(selected ? appState.settings.accent.color : Color.secondary.opacity(0.12), in: Capsule())
-                                    .foregroundStyle(selected ? Color.white : Color.primary)
+                                Spacer(minLength: 0)
                             }
-                            .buttonStyle(NVSpringButtonStyle())
+                            .padding(.horizontal, 16)
                         }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 8)
-                }
 
-                // Rich Results List with Real Website Favicons
-                List {
-                    if !suggestions.isEmpty {
-                        Section(t("search_suggestions")) {
-                            ForEach(suggestions, id: \.self) { sug in
-                                Button { submit(sug) } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: "magnifyingglass")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                        Text(sug)
-                                            .font(.subheadline)
-                                            .foregroundStyle(.primary)
-                                        Spacer()
-                                        Image(systemName: "arrow.up.left")
-                                            .font(.caption2)
-                                            .foregroundStyle(.tertiary)
+                        if !suggestions.isEmpty {
+                            VStack(spacing: 0) {
+                                ForEach(Array(suggestions.enumerated()), id: \.offset) { idx, sug in
+                                    HStack(spacing: 14) {
+                                        Button { submit(sug) } label: {
+                                            HStack(spacing: 14) {
+                                                Image(systemName: "magnifyingglass")
+                                                    .font(.system(size: 15))
+                                                    .foregroundStyle(.secondary)
+                                                    .frame(width: 22)
+                                                Text(sug)
+                                                    .font(.system(size: 16))
+                                                    .foregroundStyle(.primary)
+                                                    .lineLimit(1)
+                                                Spacer(minLength: 4)
+                                            }
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        Button { queryText = sug } label: {
+                                            Image(systemName: "arrow.up.left")
+                                                .font(.system(size: 14, weight: .medium))
+                                                .foregroundStyle(accent)
+                                                .frame(width: 30, height: 30)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .frame(minHeight: 48)
+
+                                    if idx < suggestions.count - 1 {
+                                        NVDivider().padding(.leading, 52)
                                     }
                                 }
                             }
+                            .background(NVColor.card, in: RoundedRectangle(cornerRadius: NVRadius.md, style: .continuous))
+                            .padding(.horizontal, 16)
                         }
-                    }
 
-                    if queryText.trimmingCharacters(in: .whitespaces).isEmpty || suggestions.isEmpty {
-                        Section(t("favorites")) {
+                        if trimmedQuery.isEmpty && !appState.shortcuts.isEmpty {
                             ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 12) {
+                                HStack(spacing: 14) {
                                     ForEach(appState.shortcuts) { sc in
-                                        Button {
-                                            submit(sc.urlString)
-                                        } label: {
-                                            VStack(spacing: 5) {
-                                                WebsiteFaviconView(
-                                                    urlString: sc.urlString,
-                                                    fallbackSymbol: sc.systemImage,
-                                                    size: 28,
-                                                    tint: appState.settings.accent.color
-                                                )
-                                                .frame(width: 46, height: 46)
-                                                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                        Button { submit(sc.urlString) } label: {
+                                            VStack(spacing: 6) {
+                                                WebsiteFaviconView(urlString: sc.urlString, fallbackSymbol: sc.systemImage, size: 24, tint: accent)
+                                                    .frame(width: 46, height: 46)
+                                                    .background(NVColor.canvas, in: Circle())
                                                 Text(sc.title)
-                                                    .font(.caption2.weight(.medium))
+                                                    .font(.caption2)
                                                     .foregroundStyle(.primary)
                                                     .lineLimit(1)
+                                                    .frame(width: 58)
                                             }
-                                            .frame(width: 58)
                                         }
                                         .buttonStyle(NVSpringButtonStyle())
                                     }
                                 }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
                             }
-                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                            .background(NVColor.card, in: RoundedRectangle(cornerRadius: NVRadius.card, style: .continuous))
+                            .padding(.horizontal, 16)
                         }
-                    }
 
-                    if !matchingBookmarks.isEmpty {
-                        Section(t("bookmarks")) {
-                            ForEach(matchingBookmarks) { bm in
-                                Button { submit(bm.urlString) } label: {
-                                    HStack(spacing: 10) {
-                                        WebsiteFaviconView(
-                                            urlString: bm.urlString,
-                                            fallbackSymbol: "bookmark.fill",
-                                            size: 22,
-                                            tint: appState.settings.accent.color
-                                        )
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(bm.title).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
-                                            Text(bm.urlString).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                                        }
+                        if !matchingBookmarks.isEmpty {
+                            VStack(spacing: 0) {
+                                ForEach(Array(matchingBookmarks.enumerated()), id: \.element.id) { idx, bm in
+                                    historyRow(title: bm.title, urlString: bm.urlString, fallbackIcon: "star")
+                                    if idx < matchingBookmarks.count - 1 {
+                                        NVDivider().padding(.leading, 52)
                                     }
                                 }
                             }
+                            .background(NVColor.card, in: RoundedRectangle(cornerRadius: NVRadius.md, style: .continuous))
+                            .padding(.horizontal, 16)
                         }
-                    }
 
-                    if !matchingHistory.isEmpty {
-                        Section(t("recently_visited")) {
-                            ForEach(matchingHistory) { item in
-                                Button { submit(item.urlString) } label: {
-                                    HStack(spacing: 10) {
-                                        WebsiteFaviconView(
-                                            urlString: item.urlString,
-                                            fallbackSymbol: "clock",
-                                            size: 22,
-                                            tint: .secondary
-                                        )
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(item.title).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
-                                            Text(item.urlString).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                                        }
+                        if !matchingHistory.isEmpty {
+                            VStack(spacing: 0) {
+                                ForEach(Array(matchingHistory.enumerated()), id: \.element.id) { idx, item in
+                                    historyRow(title: item.title, urlString: item.urlString, fallbackIcon: "clock.arrow.circlepath")
+                                    if idx < matchingHistory.count - 1 {
+                                        NVDivider().padding(.leading, 52)
                                     }
                                 }
                             }
+                            .background(NVColor.card, in: RoundedRectangle(cornerRadius: NVRadius.md, style: .continuous))
+                            .padding(.horizontal, 16)
                         }
                     }
+                    .padding(.top, 4)
+                    .padding(.bottom, 24)
                 }
-                .listStyle(.insetGrouped)
             }
-            .background(Color(uiColor: .systemGroupedBackground))
+            .background(NVColor.canvas.ignoresSafeArea())
             .onAppear {
                 queryText = targetTab?.urlString ?? ""
             }
@@ -251,26 +234,61 @@ struct AddressBarOverlayView: View {
         }
     }
 
-    private func actionChip(title: String, icon: String, tint: Color = .primary, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(tint)
-                Text(title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
+    private func historyRow(title: String, urlString: String, fallbackIcon: String) -> some View {
+        HStack(spacing: 12) {
+            Button { submit(urlString) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: fallbackIcon)
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.system(size: 15))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text(URL(string: urlString)?.host ?? urlString)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+
+            Button { queryText = urlString } label: {
+                Image(systemName: "arrow.up.left")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(accent)
+                    .frame(width: 30, height: 30)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 52)
+    }
+
+    private func quickPill(title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.caption)
+                Text(title)
+                    .font(.caption.weight(.medium))
+            }
+            .foregroundStyle(.primary)
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+            .frame(height: 32)
+            .background(NVColor.card, in: Capsule())
         }
         .buttonStyle(NVSpringButtonStyle())
     }
 
     private var looksLikeURL: Bool {
-        let t = queryText.trimmingCharacters(in: .whitespaces)
-        return t.contains(".") && !t.contains(" ")
+        trimmedQuery.contains(".") && !trimmedQuery.contains(" ")
     }
 
     private func submit(_ text: String) {
@@ -299,7 +317,7 @@ struct AddressBarOverlayView: View {
             if let arr = try JSONSerialization.jsonObject(with: data) as? [Any],
                arr.count >= 2,
                let list = arr[1] as? [String] {
-                suggestions = Array(list.prefix(6))
+                suggestions = Array(list.prefix(7))
             }
         } catch {}
     }

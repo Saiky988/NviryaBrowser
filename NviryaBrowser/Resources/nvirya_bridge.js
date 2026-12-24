@@ -502,26 +502,30 @@
       __nvThemeTimer = setTimeout(function() {
         __nvThemeTimer = 0;
         post('themeColorMaybeChanged', {});
-      }, delayMs || 180);
+      }, delayMs || 500);
     }
     function __nvInstallThemeObserver() {
       try {
-        var obs = new MutationObserver(function() { __nvNotifyThemeChange(160); });
+        var obs = new MutationObserver(function() { __nvNotifyThemeChange(500); });
         if (document.documentElement) {
-          obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme', 'data-mode', 'theme'] });
-        }
-        if (document.body) {
-          obs.observe(document.body, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme', 'data-mode'] });
+          obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-color-scheme', 'data-mode', 'theme'] });
         }
         var head = document.head;
         if (head) {
           var metaObs = new MutationObserver(function(muts) {
             for (var i = 0; i < muts.length; i++) {
               var m = muts[i];
-              if (m.target && m.target.nodeName === 'META') { __nvNotifyThemeChange(120); return; }
+              if (m.target && m.target.nodeName === 'META' && m.target.getAttribute('name') === 'theme-color') {
+                __nvNotifyThemeChange(250);
+                return;
+              }
               if (m.addedNodes) {
                 for (var j = 0; j < m.addedNodes.length; j++) {
-                  if (m.addedNodes[j].nodeName === 'META') { __nvNotifyThemeChange(120); return; }
+                  var n = m.addedNodes[j];
+                  if (n.nodeName === 'META' && n.getAttribute && n.getAttribute('name') === 'theme-color') {
+                    __nvNotifyThemeChange(250);
+                    return;
+                  }
                 }
               }
             }
@@ -535,9 +539,8 @@
     } else {
       __nvInstallThemeObserver();
     }
-    window.addEventListener('popstate', function() { __nvNotifyThemeChange(220); });
-    window.addEventListener('hashchange', function() { __nvNotifyThemeChange(220); });
-    document.addEventListener('click', function() { __nvNotifyThemeChange(280); }, true);
+    window.addEventListener('popstate', function() { __nvNotifyThemeChange(450); });
+    window.addEventListener('hashchange', function() { __nvNotifyThemeChange(450); });
   }
 
 })();

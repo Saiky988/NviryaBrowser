@@ -1,7 +1,11 @@
 import SwiftUI
 
 /// Chrome iOS-inspired Start Page for Nvism:
-/// uniform two-layer surface hierarchy, single accent color, zero clutter.
+/// - Higher prism-gradient wordmark
+/// - Top-right Google/Nvism Account Avatar
+/// - Soft pill search bar + dual quick pills (`Lá chắn · N` | `Ẩn danh`)
+/// - Favorites circular card + 4-tile uniform Shortcuts card + Recent card
+/// - Chrome-style pull-down 3-action indicator (`+` New Tab · `↻` Reload · `×` Close Tab)
 struct StartPageView: View {
     let tab: BrowserTab
     @EnvironmentObject var appState: AppState
@@ -10,6 +14,7 @@ struct StartPageView: View {
     @State private var showAddShortcutAlert = false
     @State private var newShortcutTitle = ""
     @State private var newShortcutURL = ""
+    @State private var pullOffset: CGFloat = 0
 
     private var lang: AppLanguage { appState.settings.language }
     private func tr(_ key: String) -> String { L10n.t(key, lang: lang) }
@@ -17,19 +22,30 @@ struct StartPageView: View {
     private var isPriv: Bool { tab.isPrivate }
     private var accent: Color { appState.settings.accent.color }
 
+    private var hasWallpaper: Bool {
+        appState.homeBackgroundImage != nil && !isPriv
+    }
+
     private var canvasColor: Color {
         isPriv ? NVColor.privateCanvas : NVColor.canvas
     }
 
     private var cardColor: Color {
-        if appState.homeBackgroundImage != nil {
-            return (isPriv ? NVColor.privateCard : NVColor.card).opacity(0.90)
+        if hasWallpaper {
+            return NVColor.card.opacity(0.92)
         }
         return isPriv ? NVColor.privateCard : NVColor.card
     }
 
     private var pillColor: Color {
-        isPriv ? Color.white.opacity(0.10) : NVColor.pill
+        if hasWallpaper {
+            return Color.white.opacity(0.86)
+        }
+        return isPriv ? Color.white.opacity(0.10) : NVColor.pill
+    }
+
+    private var isAccountSignedIn: Bool {
+        !appState.settings.accountName.isEmpty || !appState.settings.accountEmail.isEmpty || !appState.settings.accountAvatarURL.isEmpty
     }
 
     var body: some View {
@@ -38,55 +54,57 @@ struct StartPageView: View {
             let hPad: CGFloat = isNarrow ? 12 : 16
 
             ScrollView(showsIndicators: false) {
-                VStack(spacing: 14) {
-                    // 1. Top utility bar: Customize (left) + Shield status circle (right)
+                VStack(spacing: 13) {
+                    // Overscroll Pull-Down Chrome Actions (`+` / `↻` / `×`)
+                    if pullOffset > 14 {
+                        pullActionHeader
+                            .padding(.top, 4)
+                            .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                    }
+
+                    // 1. Top utility bar: Customize (left) + Account Avatar (right)
                     HStack {
                         Button { appState.activeSheet = .settings } label: {
                             Image(systemName: "pencil")
                                 .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(isPriv ? Color.white.opacity(0.85) : accent)
+                                .foregroundStyle(hasWallpaper ? Color.black.opacity(0.8) : (isPriv ? Color.white.opacity(0.85) : accent))
                                 .frame(width: 36, height: 36)
-                                .background(pillColor.opacity(0.8), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                .background(pillColor.opacity(0.88), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                         }
                         .buttonStyle(NVSpringButtonStyle())
 
                         Spacer()
 
-                        Button { appState.activeSheet = .adBlock } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: appState.settings.adBlockEnabled ? "shield.lefthalf.filled" : "shield.slash")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(isPriv ? Color.white : Color.primary)
-                                Text("\(appState.adBlock.totalBlockedCount)")
-                                    .font(.caption.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(isPriv ? Color.white.opacity(0.9) : Color.primary)
-                            }
-                            .padding(.horizontal, 11)
-                            .frame(height: 36)
-                            .background(cardColor, in: Capsule())
+                        // Top-right Account Avatar (matches Chrome iOS)
+                        Button {
+                            appState.activeSheet = .account
+                            HapticsManager.shared.tap()
+                        } label: {
+                            NvismAccountAvatarView(
+                                avatarURLString: appState.settings.accountAvatarURL,
+                                name: appState.settings.accountName,
+                                size: 34,
+                                showRing: isAccountSignedIn
+                            )
                         }
                         .buttonStyle(NVSpringButtonStyle())
                     }
                     .padding(.horizontal, hPad)
-                    .padding(.top, isPC ? 10 : 12)
+                    .padding(.top, isPC ? 6 : 8)
 
-                    // 2. Centered brand wordmark
-                    VStack(spacing: 6) {
+                    // 2. Elevated Prism-Gradient Brand Wordmark
+                    VStack(spacing: 4) {
                         if isPriv {
                             Image(systemName: "eyeglasses")
-                                .font(.system(size: 38, weight: .light))
+                                .font(.system(size: 36, weight: .light))
                                 .foregroundStyle(.white.opacity(0.9))
-                                .padding(.top, 8)
                         }
-                        Text(isPriv ? tr("private_mode") : "Nvism")
-                            .font(.system(size: isNarrow ? 26 : (isPC ? 34 : 40), weight: .semibold, design: .default))
-                            .tracking(-0.8)
-                            .foregroundStyle(isPriv ? .white : .primary)
+                        wordmarkView(isNarrow: isNarrow)
                     }
-                    .padding(.top, isPC ? 6 : 16)
-                    .padding(.bottom, 6)
+                    .padding(.top, isPC ? 2 : 4)
+                    .padding(.bottom, 4)
 
-                    // 3. Soft Pill Search Bar (Chrome rhythm)
+                    // 3. Soft Pill Search Bar
                     Button {
                         appState.addressBarTargetTabID = tab.id
                         appState.activeCover = .addressOverlay
@@ -96,7 +114,7 @@ struct StartPageView: View {
                             Image("LaunchLogo")
                                 .resizable()
                                 .scaledToFit()
-                                .frame(width: 22, height: 22)
+                                .frame(width: 24, height: 24)
 
                             Text(isPriv ? tr("private_search") : tr("search_or_url"))
                                 .font(.system(size: 16, weight: .regular))
@@ -116,18 +134,24 @@ struct StartPageView: View {
                     .buttonStyle(NVSpringButtonStyle(scale: 0.985))
                     .padding(.horizontal, hPad)
 
-                    // 4. Dual Equal Pill Quick Actions (matches Chrome AI | Incognito row)
+                    // 4. Dual Equal Pill Quick Actions (Lá chắn · count | Ẩn danh)
                     if !isNarrow {
                         HStack(spacing: 10) {
                             Button { appState.activeSheet = .adBlock } label: {
-                                HStack(spacing: 7) {
+                                HStack(spacing: 6) {
                                     Image(systemName: appState.settings.adBlockEnabled ? "shield.lefthalf.filled" : "shield.slash")
                                         .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(appState.settings.adBlockEnabled ? accent : .secondary)
                                     Text(tr("shield_title"))
                                         .font(.subheadline.weight(.medium))
                                         .lineLimit(1)
+                                    if appState.adBlock.totalBlockedCount > 0 {
+                                        Text("\(appState.adBlock.totalBlockedCount)")
+                                            .font(.caption.weight(.semibold).monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
-                                .foregroundStyle(isPriv ? Color.white.opacity(0.88) : Color.primary.opacity(0.82))
+                                .foregroundStyle(isPriv ? Color.white.opacity(0.88) : Color.primary.opacity(0.86))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 44)
                                 .background(pillColor, in: Capsule())
@@ -157,7 +181,7 @@ struct StartPageView: View {
                                         .font(.subheadline.weight(.medium))
                                         .lineLimit(1)
                                 }
-                                .foregroundStyle(isPriv ? Color.white.opacity(0.88) : Color.primary.opacity(0.82))
+                                .foregroundStyle(isPriv ? Color.white.opacity(0.88) : Color.primary.opacity(0.86))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 44)
                                 .background(pillColor, in: Capsule())
@@ -167,7 +191,7 @@ struct StartPageView: View {
                         .padding(.horizontal, hPad)
                     }
 
-                    // 5. Favorites Card (Horizontal circular favicons + Add button)
+                    // 5. Favorites Card
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .top, spacing: 14) {
                             ForEach(appState.shortcuts) { item in
@@ -214,7 +238,6 @@ struct StartPageView: View {
                                 }
                             }
 
-                            // Add shortcut circle
                             Button { showAddShortcutAlert = true } label: {
                                 VStack(spacing: 8) {
                                     Image(systemName: "plus")
@@ -239,9 +262,8 @@ struct StartPageView: View {
                     }
                     .background(cardColor, in: RoundedRectangle(cornerRadius: NVRadius.card, style: .continuous))
                     .padding(.horizontal, hPad)
-                    .padding(.top, 2)
 
-                    // 6. Shortcuts Card (4 uniform accent-blue tiles — exact Chrome rhythm)
+                    // 6. Shortcuts Card (4 uniform accent tiles)
                     if !isNarrow {
                         VStack(alignment: .leading, spacing: 14) {
                             Text(tr("shortcuts"))
@@ -271,7 +293,7 @@ struct StartPageView: View {
                         .padding(.horizontal, hPad)
                     }
 
-                    // 7. Recent Card (Hidden in private mode or when empty)
+                    // 7. Recent Card
                     if !isPriv && !appState.history.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
@@ -354,7 +376,7 @@ struct StartPageView: View {
                         .padding(.horizontal, hPad)
                     }
 
-                    // Quiet OTA status footer
+                    // Subtle OTA version footer
                     Button { appState.activeSheet = .adBlock } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "checkmark.shield")
@@ -362,14 +384,21 @@ struct StartPageView: View {
                             Text("AdGuard Lite v\(appState.adGuardUpdater.activeVersion)")
                                 .font(.caption2.monospacedDigit())
                         }
-                        .foregroundStyle(isPriv ? Color.white.opacity(0.42) : Color.secondary.opacity(0.65))
+                        .foregroundStyle(hasWallpaper ? Color.white.opacity(0.75) : (isPriv ? Color.white.opacity(0.42) : Color.secondary.opacity(0.65)))
                     }
                     .buttonStyle(.plain)
-                    .padding(.top, 4)
+                    .padding(.top, 2)
                 }
                 .frame(maxWidth: isPC ? 640 : .infinity)
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 24)
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                max(0, -(geo.contentOffset.y + geo.contentInsets.top))
+            } action: { _, newPull in
+                withAnimation(.easeOut(duration: 0.14)) {
+                    pullOffset = newPull
+                }
             }
             .background {
                 if let bg = appState.homeBackgroundImage, !isPriv {
@@ -379,7 +408,7 @@ struct StartPageView: View {
                             .scaledToFill()
                             .frame(width: bgGeo.size.width, height: bgGeo.size.height)
                             .clipped()
-                            .overlay(canvasColor.opacity(0.45))
+                            .overlay(Color.black.opacity(appState.settings.homeBackgroundDim))
                     }
                     .ignoresSafeArea()
                 } else {
@@ -403,6 +432,87 @@ struct StartPageView: View {
             }
             Button(tr("cancel"), role: .cancel) {}
         }
+    }
+
+    // MARK: - Stylized Prism-Gradient Wordmark
+
+    @ViewBuilder
+    private func wordmarkView(isNarrow: Bool) -> some View {
+        let fontSize: CGFloat = isNarrow ? 28 : (isPC ? 36 : 42)
+        let title = isPriv ? tr("private_mode") : "Nvism"
+        if isPriv || hasWallpaper {
+            Text(title)
+                .font(.system(size: fontSize, weight: .bold, design: .rounded))
+                .tracking(-0.5)
+                .foregroundStyle(.white)
+        } else {
+            Text(title)
+                .font(.system(size: fontSize, weight: .bold, design: .rounded))
+                .tracking(-0.5)
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.02, green: 0.66, blue: 0.94),
+                            Color(red: 0.10, green: 0.45, blue: 0.91),
+                            Color(red: 0.48, green: 0.34, blue: 0.95)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+        }
+    }
+
+    // MARK: - Chrome Pull-Down 3-Action Strip
+
+    private var pullActionHeader: some View {
+        HStack(spacing: 28) {
+            Button {
+                _ = appState.createNewTab(isPrivate: isPriv)
+                HapticsManager.shared.pop()
+            } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 40, height: 40)
+                        .background(pillColor, in: Circle())
+                    Text(tr("pull_new_tab")).font(.caption2).foregroundStyle(.secondary)
+                }
+                .foregroundStyle(.primary)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                Task { _ = await webManager.checkAndApplyAdGuardOTA(force: true) }
+                HapticsManager.shared.tap()
+            } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 40, height: 40)
+                        .background(pillColor, in: Circle())
+                    Text(tr("pull_reload")).font(.caption2).foregroundStyle(.secondary)
+                }
+                .foregroundStyle(.primary)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                appState.closeTab(id: tab.id)
+                HapticsManager.shared.tap()
+            } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 40, height: 40)
+                        .background(pillColor, in: Circle())
+                    Text(tr("pull_close_tab")).font(.caption2).foregroundStyle(.secondary)
+                }
+                .foregroundStyle(.primary)
+            }
+            .buttonStyle(.plain)
+        }
+        .opacity(min(1.0, Double(pullOffset - 14) / 36.0))
     }
 
     private func shortcutTile(symbol: String, title: String, action: @escaping () -> Void) -> some View {
