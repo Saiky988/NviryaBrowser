@@ -310,8 +310,16 @@ struct AccountSheetView: View {
                 avatarURL: appState.settings.accountAvatarURL
             )
             appState.saveState()
-            syncStatus = profile.email.isEmpty ? "Synced" : profile.email
+            syncStatus = tr("account_synced_toast")
             HapticsManager.shared.success()
+            Task {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                await MainActor.run {
+                    if syncStatus == tr("account_synced_toast") {
+                        withAnimation(NVSpring.snappy) { syncStatus = nil }
+                    }
+                }
+            }
         } else {
             syncStatus = tr("account_not_signed_in")
         }

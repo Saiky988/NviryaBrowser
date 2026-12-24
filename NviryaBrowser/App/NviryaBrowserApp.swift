@@ -13,7 +13,6 @@ struct NviryaBrowserApp: App {
     @StateObject private var appState = AppState()
     @StateObject private var webManager = WebViewManager()
     @Environment(\.scenePhase) private var scenePhase
-    @State private var showSplash: Bool = true
     @State private var showOnboarding: Bool = false
 
     var body: some Scene {
@@ -36,9 +35,9 @@ struct NviryaBrowserApp: App {
                     .zIndex(900)
                 }
 
-                if showSplash || appState.isRestartingInterface {
+                if appState.isRestartingInterface {
                     NVSplashOverlayView()
-                        .transition(.opacity)
+                        .transition(.scale(scale: 0.98).combined(with: .opacity))
                         .zIndex(999)
                 }
             }
@@ -60,11 +59,8 @@ struct NviryaBrowserApp: App {
                 Task {
                     _ = await webManager.checkAndApplyAdGuardOTA(force: false)
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
-                    withAnimation(.easeOut(duration: 0.22)) {
-                        showSplash = false
-                    }
-                    if !appState.settings.hasAcceptedOnboarding {
+                if !appState.settings.hasAcceptedOnboarding {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
                         withAnimation(NVSpring.smooth) {
                             showOnboarding = true
                         }

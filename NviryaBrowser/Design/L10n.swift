@@ -323,7 +323,8 @@ enum L10n {
             "cache_near_limit": "Approaching limit",
             "cache_within_limit": "Healthy",
             "account_saved_list": "Saved Accounts",
-            "account_add_google": "Add Google Account"
+            "account_add_google": "Add Google Account",
+            "account_synced_toast": "Synced with Google"
         ],
         "vi": [
             "lang_system": "Hệ thống",
@@ -604,7 +605,8 @@ enum L10n {
             "cache_near_limit": "Gần đạt giới hạn",
             "cache_within_limit": "Ổn định",
             "account_saved_list": "Tài khoản đã lưu",
-            "account_add_google": "Thêm tài khoản Google"
+            "account_add_google": "Thêm tài khoản Google",
+            "account_synced_toast": "Đã đồng bộ với Google"
         ]
     ]
 }

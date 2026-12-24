@@ -169,16 +169,16 @@ extension View {
     }
 }
 
-// MARK: - Subtle Tactile Button Style
+// MARK: - Tactile Focus & Press Spring Button Style (no flat fade)
 
 struct NVSpringButtonStyle: ButtonStyle {
-    var scale: CGFloat = 0.94
+    var scale: CGFloat = 0.93
     var haptic: Bool = true
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? scale : 1.0)
-            .opacity(configuration.isPressed ? 0.78 : 1.0)
+            .brightness(configuration.isPressed ? -0.04 : 0.0)
             .animation(NVSpring.snappy, value: configuration.isPressed)
             .onChange(of: configuration.isPressed) { _, pressed in
                 if pressed && haptic {
@@ -204,30 +204,27 @@ struct NVRowIcon: View {
     }
 }
 
-// MARK: - Chrome-Style Minimal Launch Splash (Exact 1:1 Match with LaunchScreen.storyboard)
+// MARK: - Minimal Launch Overlay (used only on PC Mode interface reload; matches LaunchScreen.storyboard 1:1)
 
 struct NVSplashOverlayView: View {
     var body: some View {
         ZStack {
             Color("LaunchBackground")
-                .ignoresSafeArea()
 
-            // Centered in FULL screen (matches Storyboard root view centerX/centerY pixel-for-pixel)
             Image("LaunchLogo")
                 .resizable()
                 .scaledToFit()
                 .frame(width: 140, height: 140)
-                .ignoresSafeArea()
 
-            // Wordmark anchored 44pt above bottom safe area (matches Storyboard safeArea.bottom - 44)
             VStack {
                 Spacer()
                 Text("Nvism")
                     .font(.system(size: 28, weight: .semibold, design: .default))
                     .foregroundStyle(Color(uiColor: .tertiaryLabel))
-                    .padding(.bottom, 44)
+                    .safeAreaPadding(.bottom, 44)
             }
         }
+        .ignoresSafeArea()
     }
 }
 

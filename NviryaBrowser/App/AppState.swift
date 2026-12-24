@@ -293,8 +293,11 @@ final class AppState: ObservableObject {
             if expandedFloatingTabID == id {
                 expandedFloatingTabID = nil
             }
-            if tabs.isEmpty {
-                let fresh = BrowserTab(groupID: tabGroups.first?.id, isPrivate: isPrivateMode)
+            if tabs.isEmpty || visibleTabs.isEmpty {
+                let fresh = BrowserTab(
+                    groupID: isPrivateMode ? nil : (selectedGroupID ?? tabGroups.first?.id),
+                    isPrivate: isPrivateMode
+                )
                 tabs.append(fresh)
                 activeTabID = fresh.id
             }

@@ -15,6 +15,7 @@ struct TabSwitcherView: View {
     @State private var showGroupsStrip = false
     @State private var showNewGroupAlert = false
     @State private var newGroupName = ""
+    @Namespace private var segmentNS
 
     private var lang: AppLanguage { appState.settings.language }
     private func tr(_ key: String) -> String { L10n.t(key, lang: lang) }
@@ -133,6 +134,9 @@ struct TabSwitcherView: View {
                                 for t in toClose {
                                     webManager.removeWebView(for: t.id)
                                     appState.closeTab(id: t.id)
+                                }
+                                if appState.visibleTabs.isEmpty {
+                                    _ = appState.createNewTab(isPrivate: appState.isPrivateMode)
                                 }
                             }
                             if filteredTabs.count > 1, let activeID = appState.activeTabID {
@@ -341,12 +345,16 @@ struct TabSwitcherView: View {
                         : (appState.isPrivateMode ? Color.white.opacity(0.75) : Color.primary.opacity(0.72))
                 )
                 .frame(width: 52, height: 34)
-                .background(
-                    isSelected ? (appState.isPrivateMode ? Color.white : NVColor.card) : Color.clear,
-                    in: Capsule()
-                )
+                .background {
+                    if isSelected {
+                        Capsule()
+                            .fill(appState.isPrivateMode ? Color.white : NVColor.card)
+                            .matchedGeometryEffect(id: "activeTabSegment", in: segmentNS)
+                    }
+                }
         }
         .buttonStyle(.plain)
+        .animation(NVSpring.bouncy, value: isSelected)
     }
 
     private var privateLockGateView: some View {

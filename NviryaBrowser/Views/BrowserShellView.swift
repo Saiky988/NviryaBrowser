@@ -30,7 +30,7 @@ struct MainBrowserView: View {
                         .padding(.horizontal, 14)
                         .padding(.bottom, 10)
                 }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(.move(edge: .bottom).combined(with: .scale(scale: 0.94)))
                 .zIndex(30)
             }
 
@@ -50,7 +50,7 @@ struct MainBrowserView: View {
                         .padding(.horizontal, 14)
                         .padding(.bottom, appState.settings.toolbarPosition == .bottom && !appState.settings.isDesktopWindowMode ? 76 : 18)
                 }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(.move(edge: .bottom).combined(with: .scale(scale: 0.94)))
                 .zIndex(55)
             }
 
@@ -65,7 +65,7 @@ struct MainBrowserView: View {
                         .padding(.top, 10)
                     Spacer()
                 }
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(.move(edge: .top).combined(with: .scale(scale: 0.92)))
                 .zIndex(50)
             }
         }
@@ -268,6 +268,11 @@ private struct BrowserCanvasView: View {
                         SplitViewWorkspaceView(primary: primary, secondary: secondary)
                     } else if let active = appState.activeTab {
                         TabContentSlotView(tab: active)
+                            .id(active.id)
+                            .transition(.asymmetric(
+                                insertion: .move(edge: .trailing).combined(with: .scale(scale: 0.985)),
+                                removal: .move(edge: .leading).combined(with: .scale(scale: 0.985))
+                            ))
                             .ignoresSafeArea(edges: hasBottomDockedBar ? [] : .bottom)
                     }
 
