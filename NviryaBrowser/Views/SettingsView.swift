@@ -350,6 +350,8 @@ struct SettingsView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(NVColor.canvas)
             .navigationTitle(tr("settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

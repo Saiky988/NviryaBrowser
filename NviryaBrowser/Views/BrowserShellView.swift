@@ -190,18 +190,20 @@ private struct BrowserCanvasView: View {
         if isOnWebPage, let uiColor = webManager.activePageThemeColor {
             return Color(uiColor: uiColor)
         }
-        return appState.activeTab?.isStartPage == true
-            ? Color(uiColor: .systemGroupedBackground)
-            : Color(uiColor: .systemBackground)
+        if appState.activeTab?.isStartPage == true {
+            return appState.activeTab?.isPrivate == true ? NVColor.privateCanvas : NVColor.canvas
+        }
+        return NVColor.bar
     }
 
     private var bottomChromeBackgroundColor: Color {
         if isOnWebPage, let uiColor = webManager.activePageBottomColor ?? webManager.activePageThemeColor {
             return Color(uiColor: uiColor)
         }
-        return appState.activeTab?.isStartPage == true
-            ? Color(uiColor: .systemGroupedBackground)
-            : Color(uiColor: .systemBackground)
+        if appState.activeTab?.isStartPage == true {
+            return appState.activeTab?.isPrivate == true ? NVColor.privateCanvas : NVColor.bar
+        }
+        return NVColor.bar
     }
 
     private var chromeColorScheme: ColorScheme? {
@@ -291,8 +293,8 @@ private struct BrowserCanvasView: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
                         BrowserToolbarView(onShare: onShare)
-                            .padding(.top, 8)
-                            .padding(.bottom, 6)
+                            .padding(.top, 4)
+                            .padding(.bottom, 4)
                             .background(bottomChromeBackgroundColor.ignoresSafeArea(edges: .bottom))
                             .overlay(alignment: .top) { NVDivider() }
                             .environment(\.colorScheme, bottomChromeColorScheme ?? currentColorScheme)

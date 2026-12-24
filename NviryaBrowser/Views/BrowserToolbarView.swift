@@ -1,59 +1,107 @@
 import SwiftUI
 
-/// Single docked browser toolbar with one-hand gestures on the address pill:
-/// - Swipe left/right to switch tabs
-/// - Swipe up/down to open the Tab Switcher
+/// Fixed, uniform Chrome iOS bottom toolbar:
+/// - Start Page: symmetric 5-slot bar (`←` `→` `+` `[N]` `⋯`) — never shifts width.
+/// - Web Page: fixed back + address pill (swipe to switch tabs / open switcher) + `[N]` + `⋯`.
 struct BrowserToolbarView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var webManager: WebViewManager
     let onShare: ([Any]) -> Void
 
     private var lang: AppLanguage { appState.settings.language }
-
-    private var addressDisplayText: String {
-        guard let tab = appState.activeTab else { return L10n.t("search_placeholder", lang: lang) }
-        if tab.isStartPage {
-            return tab.isPrivate ? L10n.t("private_search", lang: lang) : L10n.t("search_placeholder", lang: lang)
-        }
-        return tab.host.isEmpty ? tab.urlString : tab.host
-    }
+    private var isStartPage: Bool { appState.activeTab?.isStartPage != false }
+    private var isPriv: Bool { appState.activeTab?.isPrivate == true || appState.isPrivateMode }
 
     var body: some View {
-        HStack(spacing: 8) {
-            if webManager.canGoBack || webManager.canGoForward {
-                HStack(spacing: 2) {
-                    Button { webManager.goBack() } label: {
-                        Image(systemName: "chevron.backward")
-                            .font(.system(size: 15, weight: .medium))
-                            .frame(width: 32, height: 38)
-                            .foregroundStyle(webManager.canGoBack ? Color.primary : Color.secondary.opacity(0.35))
-                    }
-                    .buttonStyle(NVSpringButtonStyle())
-                    .disabled(!webManager.canGoBack)
-
-                    if webManager.canGoForward {
-                        Button { webManager.goForward() } label: {
-                            Image(systemName: "chevron.forward")
-                                .font(.system(size: 15, weight: .medium))
-                                .frame(width: 32, height: 38)
-                                .foregroundStyle(Color.primary)
-                        }
-                        .buttonStyle(NVSpringButtonStyle())
-                    }
-                }
-                .padding(.horizontal, 4)
-                .nvGlassCapsule()
-                .transition(.scale(scale: 0.85).combined(with: .opacity))
+        Group {
+            if isStartPage {
+                startPageFiveSlotBar
+            } else {
+                webPageBar
             }
+        }
+        .frame(height: 50)
+    }
 
-            // Address Pill
+    // MARK: - Symmetric 5-Slot Chrome Bar (Start Page)
+
+    private var startPageFiveSlotBar: some View {
+        HStack(spacing: 0) {
+            Button { webManager.goBack() } label: {
+                Image(systemName: "arrow.backward")
+                    .font(.system(size: 19, weight: .regular))
+                    .foregroundStyle(webManager.canGoBack ? (isPriv ? Color.white : Color.primary) : Color.secondary.opacity(0.35))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .disabled(!webManager.canGoBack)
+
+            Button { webManager.goForward() } label: {
+                Image(systemName: "arrow.forward")
+                    .font(.system(size: 19, weight: .regular))
+                    .foregroundStyle(webManager.canGoForward ? (isPriv ? Color.white : Color.primary) : Color.secondary.opacity(0.35))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .disabled(!webManager.canGoForward)
+
+            // Center prominent circular `+` button (exact Chrome iOS feel)
+            Button {
+                appState.addressBarTargetTabID = appState.activeTabID
+                appState.activeCover = .addressOverlay
+                HapticsManager.shared.tap()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(isPriv ? Color.white : Color.primary)
+                    .frame(width: 40, height: 40)
+                    .background(isPriv ? Color.white.opacity(0.12) : NVColor.pill, in: Circle())
+            }
+            .buttonStyle(NVSpringButtonStyle())
+            .frame(maxWidth: .infinity)
+
+            Button {
+                if let id = appState.activeTabID { webManager.captureThumbnail(for: id) }
+                appState.activeCover = .tabSwitcher
+            } label: {
+                tabCountBadge
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .buttonStyle(NVSpringButtonStyle())
+
+            Button {
+                appState.activeSheet = .pageMenu
+                HapticsManager.shared.tap()
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(isPriv ? Color.white : Color.primary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .buttonStyle(NVSpringButtonStyle())
+        }
+        .padding(.horizontal, 6)
+    }
+
+    // MARK: - Web Page Fixed Bar (Zero Layout Jump)
+
+    private var webPageBar: some View {
+        HStack(spacing: 8) {
+            Button { webManager.goBack() } label: {
+                Image(systemName: "chevron.backward")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(webManager.canGoBack ? Color.primary : Color.secondary.opacity(0.32))
+                    .frame(width: 34, height: 40)
+            }
+            .buttonStyle(NVSpringButtonStyle())
+            .disabled(!webManager.canGoBack)
+
+            // Address Pill with one-hand gestures
             HStack(spacing: 8) {
                 Button {
                     appState.activeSheet = .adBlock
                 } label: {
                     Image(systemName: appState.settings.adBlockEnabled ? "shield.lefthalf.filled" : "shield.slash")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(appState.settings.adBlockEnabled ? Color.secondary : Color.secondary.opacity(0.45))
+                        .foregroundStyle(appState.settings.adBlockEnabled ? appState.settings.accent.color : Color.secondary)
                 }
                 .buttonStyle(NVSpringButtonStyle())
 
@@ -67,14 +115,10 @@ struct BrowserToolbarView: View {
                             Image(systemName: webManager.currentTLS.isSecure ? "lock.fill" : "exclamationmark.triangle.fill")
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(webManager.currentTLS.isSecure ? Color.secondary : Color.orange)
-                        } else if appState.isPrivateMode {
-                            Image(systemName: "hand.raised.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
                         }
-                        Text(addressDisplayText)
+                        Text(appState.activeTab?.host.isEmpty == false ? (appState.activeTab?.host ?? "") : (appState.activeTab?.urlString ?? ""))
                             .font(.subheadline)
-                            .foregroundStyle(appState.activeTab?.isStartPage == true ? Color.secondary : Color.primary)
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                         Spacer(minLength: 0)
                     }
@@ -86,17 +130,17 @@ struct BrowserToolbarView: View {
                 if webManager.isLoading {
                     Button { webManager.stopLoading() } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(NVSpringButtonStyle())
-                } else if appState.activeTab?.isStartPage == false {
+                } else {
                     Menu {
-                        Button("Reload", systemImage: "arrow.clockwise") { webManager.reload(bypassCache: false) }
+                        Button(L10n.t("reload", lang: lang), systemImage: "arrow.clockwise") { webManager.reload(bypassCache: false) }
                         Button("Reload Without Cache", systemImage: "arrow.triangle.2.circlepath") { webManager.reload(bypassCache: true) }
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(.secondary)
                     } primaryAction: {
                         webManager.reload(bypassCache: false)
@@ -104,8 +148,8 @@ struct BrowserToolbarView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .frame(height: 44)
-            .nvGlassCapsule()
+            .frame(height: 40)
+            .background(NVColor.pill.opacity(0.92), in: Capsule())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 26)
                     .onEnded { val in
@@ -131,49 +175,46 @@ struct BrowserToolbarView: View {
                     }
             )
 
-            // Tab Count & Page Menu Pill
-            HStack(spacing: 2) {
-                Button {
-                    if let id = appState.activeTabID { webManager.captureThumbnail(for: id) }
-                    appState.activeCover = .tabSwitcher
-                } label: {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.85), lineWidth: 1.4)
-                            .frame(width: 18, height: 18)
-                        Text("\(appState.visibleTabs.count)")
-                            .font(.system(size: 10, weight: .semibold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(.primary)
-                    }
-                    .frame(width: 34, height: 38)
-                }
-                .buttonStyle(NVSpringButtonStyle())
-
-                Button {
-                    appState.activeSheet = .pageMenu
-                    HapticsManager.shared.tap()
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 36, height: 38)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(NVSpringButtonStyle())
+            Button {
+                if let id = appState.activeTabID { webManager.captureThumbnail(for: id) }
+                appState.activeCover = .tabSwitcher
+            } label: {
+                tabCountBadge
+                    .frame(width: 34, height: 40)
             }
-            .padding(.horizontal, 4)
-            .nvGlassCapsule()
+            .buttonStyle(NVSpringButtonStyle())
+
+            Button {
+                appState.activeSheet = .pageMenu
+                HapticsManager.shared.tap()
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 34, height: 40)
+            }
+            .buttonStyle(NVSpringButtonStyle())
         }
-        .padding(.horizontal, 12)
-        .animation(NVSpring.snappy, value: webManager.canGoBack)
+        .padding(.horizontal, 10)
+    }
+
+    private var tabCountBadge: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(isPriv ? Color.white.opacity(0.88) : Color.primary.opacity(0.82), lineWidth: 1.6)
+                .frame(width: 21, height: 21)
+            Text("\(appState.visibleTabs.count)")
+                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle(isPriv ? Color.white : Color.primary)
+        }
     }
 }
 
-// MARK: - Compact Domain Strip (When Auto-Hidden on Scroll)
+// MARK: - Compact Domain Strip (Scrolled Down)
 
 struct CompactDomainStripView: View {
     let isTop: Bool
-    var backgroundColor: Color = Color(uiColor: .systemBackground)
+    var backgroundColor: Color = NVColor.bar
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var webManager: WebViewManager
 
@@ -187,7 +228,7 @@ struct CompactDomainStripView: View {
             HStack(spacing: 5) {
                 Image(systemName: webManager.currentTLS.isSecure ? "lock.fill" : "globe")
                     .font(.system(size: 10, weight: .medium))
-                Text(appState.activeTab?.host.isEmpty == false ? (appState.activeTab?.host ?? "Nvirya") : "Nvirya")
+                Text(appState.activeTab?.host.isEmpty == false ? (appState.activeTab?.host ?? "Nvism") : "Nvism")
                     .font(.caption.weight(.medium))
                     .lineLimit(1)
             }
@@ -237,7 +278,7 @@ struct ElementPickerBarView: View {
                     }
                     .buttonStyle(NVSpringButtonStyle())
                 }
-                .background(Color.secondary.opacity(0.14), in: Capsule())
+                .background(NVColor.pill, in: Capsule())
 
                 Spacer(minLength: 4)
 
@@ -258,7 +299,7 @@ struct ElementPickerBarView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .nvGlassCard(cornerRadius: 20)
+        .nvGlassCard(cornerRadius: NVRadius.card)
     }
 }
 
@@ -363,8 +404,8 @@ struct PCBrowserChromeBarView: View {
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
                         .background(
-                            isActive ? Color(uiColor: .systemBackground) : Color.secondary.opacity(0.08),
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            isActive ? NVColor.card : Color.secondary.opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                         )
                         .onTapGesture {
                             withAnimation(NVSpring.snappy) { appState.activeTabID = tab.id }
@@ -409,7 +450,7 @@ struct PCBrowserChromeBarView: View {
                 HStack(spacing: 6) {
                     Button { appState.activeSheet = .adBlock } label: {
                         Image(systemName: appState.settings.adBlockEnabled ? "shield.lefthalf.filled" : "shield.slash")
-                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                            .font(.system(size: 11.5)).foregroundStyle(appState.settings.accent.color)
                     }
                     .buttonStyle(.plain)
 
@@ -423,7 +464,7 @@ struct PCBrowserChromeBarView: View {
                                     .font(.system(size: 9.5))
                                     .foregroundStyle(webManager.currentTLS.isSecure ? Color.secondary : Color.orange)
                             }
-                            Text(appState.activeTab?.isStartPage == false ? (appState.activeTab?.host ?? "") : L10n.t("search_placeholder", lang: lang))
+                            Text(appState.activeTab?.isStartPage == false ? (appState.activeTab?.host ?? "") : L10n.t("search_or_url", lang: lang))
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(appState.activeTab?.isStartPage == true ? Color.secondary : Color.primary)
                                 .lineLimit(1)
@@ -442,7 +483,7 @@ struct PCBrowserChromeBarView: View {
                 }
                 .padding(.horizontal, 9)
                 .frame(height: 30)
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(NVColor.pill, in: Capsule())
 
                 if let tab = appState.activeTab {
                     Button { appState.popOutToFloatingBubble(tabID: tab.id) } label: {
@@ -507,7 +548,7 @@ struct RedirectPromptBannerView: View {
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(Color.secondary.opacity(0.14), in: Capsule())
+                .background(NVColor.pill, in: Capsule())
             }
 
             Button(tr("open_link")) {
@@ -535,6 +576,6 @@ struct RedirectPromptBannerView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .nvGlassCard(cornerRadius: 16, interactive: true)
+        .nvGlassCard(cornerRadius: NVRadius.md, interactive: true)
     }
 }

@@ -68,7 +68,7 @@ struct AddressBarOverlayView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .nvGlassCapsule(interactive: false)
+                    .background(NVColor.pill, in: Capsule())
 
                     Button(t("cancel")) {
                         dismiss()

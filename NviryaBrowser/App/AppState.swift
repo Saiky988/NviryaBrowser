@@ -91,6 +91,7 @@ final class AppState: ObservableObject {
     @Published var activeCover: ActiveCover? = nil
     @Published var activeSheet: ActiveSheet? = nil
     @Published var addressBarTargetTabID: UUID? = nil
+    @Published var preferredLibrarySection: Int = 0
     @Published var toastMessage: String?
     @Published var appRestartToken: UUID = UUID()
     @Published var isRestartingInterface: Bool = false

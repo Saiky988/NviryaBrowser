@@ -237,6 +237,11 @@ struct BookmarksHistoryView: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .onAppear {
+            if let target = LibrarySection(rawValue: appState.preferredLibrarySection) {
+                section = target
+            }
+        }
     }
 
     private var sectionTitle: String {

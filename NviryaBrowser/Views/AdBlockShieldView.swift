@@ -49,6 +49,7 @@ struct AdBlockShieldView: View {
             }
             .navigationTitle(tr("shield_full_title"))
             .navigationBarTitleDisplayMode(.inline)
+            .background(NVColor.canvas)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(tr("done")) { dismiss() }
@@ -256,6 +257,7 @@ struct AdBlockShieldView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
     }
 
     private func statColumn(value: String, label: String) -> some View {
@@ -329,6 +331,7 @@ struct AdBlockShieldView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
     }
 
     // MARK: - Filter Lists
@@ -387,6 +390,7 @@ struct AdBlockShieldView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
     }
 
     // MARK: - Log

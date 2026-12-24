@@ -40,7 +40,7 @@ enum AccentPreset: String, Codable, CaseIterable, Identifiable {
     var color: Color {
         switch self {
         case .cyan: return Color(red: 0.024, green: 0.698, blue: 0.945)
-        case .blue: return Color(red: 0.039, green: 0.518, blue: 1.0)
+        case .blue: return Color(red: 0.102, green: 0.451, blue: 0.910) // #1A73E8 Chrome blue
         case .emerald: return Color(red: 0.063, green: 0.725, blue: 0.506)
         case .violet: return Color(red: 0.545, green: 0.361, blue: 0.965)
         case .rose: return Color(red: 0.957, green: 0.247, blue: 0.369)
@@ -500,7 +500,7 @@ struct ViewportMetrics: Equatable {
 
 struct BrowserSettings: Codable, Equatable {
     var theme: ThemePreference = .system
-    var accent: AccentPreset = .cyan
+    var accent: AccentPreset = .blue
     var toolbarPosition: ToolbarPosition = .bottom
     var toolbarAutoHide: Bool = true
     var isDesktopWindowMode: Bool = false
@@ -548,7 +548,7 @@ struct BrowserSettings: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         theme = try c.decodeIfPresent(ThemePreference.self, forKey: .theme) ?? .system
-        accent = try c.decodeIfPresent(AccentPreset.self, forKey: .accent) ?? .cyan
+        accent = try c.decodeIfPresent(AccentPreset.self, forKey: .accent) ?? .blue
         toolbarPosition = try c.decodeIfPresent(ToolbarPosition.self, forKey: .toolbarPosition) ?? .bottom
         toolbarAutoHide = try c.decodeIfPresent(Bool.self, forKey: .toolbarAutoHide) ?? true
         isDesktopWindowMode = try c.decodeIfPresent(Bool.self, forKey: .isDesktopWindowMode) ?? false

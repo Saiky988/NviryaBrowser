@@ -1,7 +1,49 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Design Tokens (Quiet, Editorial, Zero AI Slop)
+// MARK: - Nvism Chrome-Inspired Two-Layer Design System
+
+enum NVColor {
+    /// Primary background canvas (soft blue-neutral in light, deep charcoal in dark)
+    static let canvas = Color(uiColor: UIColor { tc in
+        tc.userInterfaceStyle == .dark
+            ? UIColor(red: 0.071, green: 0.075, blue: 0.086, alpha: 1.0) // #121316
+            : UIColor(red: 0.945, green: 0.957, blue: 0.976, alpha: 1.0) // #F1F4F9
+    })
+
+    /// Elevated card surface (pure white in light, clean slate in dark)
+    static let card = Color(uiColor: UIColor { tc in
+        tc.userInterfaceStyle == .dark
+            ? UIColor(red: 0.118, green: 0.125, blue: 0.145, alpha: 1.0) // #1E2025
+            : UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)       // #FFFFFF
+    })
+
+    /// Soft pill / input / button fill
+    static let pill = Color(uiColor: UIColor { tc in
+        tc.userInterfaceStyle == .dark
+            ? UIColor(red: 0.169, green: 0.180, blue: 0.212, alpha: 1.0) // #2B2E36
+            : UIColor(red: 0.890, green: 0.910, blue: 0.941, alpha: 1.0) // #E3E8F0
+    })
+
+    /// Toolbar surface matching canvas smoothly
+    static let bar = Color(uiColor: UIColor { tc in
+        tc.userInterfaceStyle == .dark
+            ? UIColor(red: 0.090, green: 0.094, blue: 0.110, alpha: 1.0) // #17181C
+            : UIColor(red: 0.965, green: 0.973, blue: 0.988, alpha: 1.0) // #F6F8FC
+    })
+
+    /// Private / Incognito surfaces
+    static let privateCanvas = Color(red: 0.110, green: 0.114, blue: 0.125) // #1C1D20
+    static let privateCard = Color(red: 0.165, green: 0.169, blue: 0.188)   // #2A2B30
+
+    static let hairline = Color(uiColor: UIColor { tc in
+        tc.userInterfaceStyle == .dark
+            ? UIColor.white.withAlphaComponent(0.08)
+            : UIColor.black.withAlphaComponent(0.06)
+    })
+
+    static let chromeBlue = Color(red: 0.102, green: 0.451, blue: 0.910) // #1A73E8
+}
 
 enum NVSpace {
     static let xs: CGFloat = 6
@@ -12,17 +54,19 @@ enum NVSpace {
 }
 
 enum NVRadius {
-    static let sm: CGFloat = 10
-    static let md: CGFloat = 14
-    static let lg: CGFloat = 18
+    static let sm: CGFloat = 12
+    static let tile: CGFloat = 14
+    static let md: CGFloat = 16
+    static let card: CGFloat = 20
+    static let lg: CGFloat = 20
 }
 
 // MARK: - Spring Motion System
 
 enum NVSpring {
-    static let snappy = Animation.spring(response: 0.26, dampingFraction: 0.80, blendDuration: 0.08)
-    static let bouncy = Animation.spring(response: 0.36, dampingFraction: 0.72, blendDuration: 0.12)
-    static let smooth = Animation.spring(response: 0.40, dampingFraction: 0.88, blendDuration: 0.14)
+    static let snappy = Animation.spring(response: 0.24, dampingFraction: 0.82, blendDuration: 0.06)
+    static let bouncy = Animation.spring(response: 0.34, dampingFraction: 0.74, blendDuration: 0.10)
+    static let smooth = Animation.spring(response: 0.38, dampingFraction: 0.88, blendDuration: 0.12)
     static let interactive = Animation.interactiveSpring(response: 0.24, dampingFraction: 0.82, blendDuration: 0.06)
 }
 
@@ -47,7 +91,17 @@ final class HapticsManager {
     func warning() { guard isEnabled else { return }; notifyGen.notificationOccurred(.warning) }
 }
 
-// MARK: - Adaptive Glass Surfaces (iOS 18 Material / iOS 26 Liquid Glass)
+// MARK: - Flat, Clean Surface Modifiers
+
+struct NVCardModifier: ViewModifier {
+    var cornerRadius: CGFloat = NVRadius.card
+    var fill: Color = NVColor.card
+
+    func body(content: Content) -> some View {
+        content
+            .background(fill, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+}
 
 struct NVGlassSurfaceModifier: ViewModifier {
     var cornerRadius: CGFloat
@@ -59,22 +113,21 @@ struct NVGlassSurfaceModifier: ViewModifier {
             content
                 .glassEffect(isInteractive ? .regular.interactive() : .regular, in: .rect(cornerRadius: cornerRadius))
         } else {
-            ios18Glass(content)
+            ios18Surface(content)
         }
         #else
-        ios18Glass(content)
+        ios18Surface(content)
         #endif
     }
 
     @ViewBuilder
-    private func ios18Glass(_ content: Content) -> some View {
+    private func ios18Surface(_ content: Content) -> some View {
         content
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                    .strokeBorder(NVColor.hairline, lineWidth: 0.5)
             )
-            .shadow(color: Color.black.opacity(0.07), radius: 10, x: 0, y: 3)
     }
 }
 
@@ -98,16 +151,16 @@ struct NVGlassCapsuleModifier: ViewModifier {
     private func ios18Capsule(_ content: Content) -> some View {
         content
             .background(.regularMaterial, in: Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5)
-            )
-            .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 3)
+            .overlay(Capsule().strokeBorder(NVColor.hairline, lineWidth: 0.5))
     }
 }
 
 extension View {
-    func nvGlassCard(cornerRadius: CGFloat = NVRadius.lg, interactive: Bool = false) -> some View {
+    func nvCard(cornerRadius: CGFloat = NVRadius.card, fill: Color = NVColor.card) -> some View {
+        modifier(NVCardModifier(cornerRadius: cornerRadius, fill: fill))
+    }
+
+    func nvGlassCard(cornerRadius: CGFloat = NVRadius.card, interactive: Bool = false) -> some View {
         modifier(NVGlassSurfaceModifier(cornerRadius: cornerRadius, isInteractive: interactive))
     }
 
@@ -135,28 +188,27 @@ struct NVSpringButtonStyle: ButtonStyle {
     }
 }
 
-// MARK: - Monochrome Row Icon (Replaces rainbow squircle icon walls)
+// MARK: - Uniform Monochrome Row Icon
 
 struct NVRowIcon: View {
     let symbol: String
-    var tint: Color = .secondary
+    var tint: Color = .primary
     var size: CGFloat = 17
     var boxWidth: CGFloat = 24
 
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: size, weight: .regular))
-            .symbolRenderingMode(.hierarchical)
             .foregroundStyle(tint)
             .frame(width: boxWidth, alignment: .center)
     }
 }
 
-// MARK: - Minimal Adaptive Launch Overlay
+// MARK: - Chrome-Style Minimal Launch Splash
 
 struct NVSplashOverlayView: View {
     @Environment(\.colorScheme) private var colorScheme
-    @State private var logoScale: CGFloat = 0.96
+    @State private var logoScale: CGFloat = 0.95
     @State private var wordmarkOpacity: Double = 0.0
 
     var body: some View {
@@ -167,17 +219,17 @@ struct NVSplashOverlayView: View {
             Image("LaunchLogo")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 84, height: 84)
+                .frame(width: 108, height: 108)
                 .scaleEffect(logoScale)
 
             VStack {
                 Spacer()
-                Text("Nvirya")
-                    .font(.system(size: 19, weight: .medium, design: .default))
-                    .tracking(0.3)
+                Text("Nvism")
+                    .font(.system(size: 24, weight: .medium, design: .default))
+                    .tracking(0.2)
                     .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.45) : Color.black.opacity(0.32))
                     .opacity(wordmarkOpacity)
-                    .padding(.bottom, 34)
+                    .padding(.bottom, 36)
             }
         }
         .onAppear {
@@ -265,8 +317,8 @@ enum OrientationManager {
 struct NVDivider: View {
     var body: some View {
         Rectangle()
-            .fill(Color.primary.opacity(0.08))
-            .frame(height: 0.5)
+            .fill(NVColor.hairline)
+            .frame(height: 0.6)
     }
 }
 
@@ -339,10 +391,10 @@ struct WebsiteFaviconView: View {
                     .resizable()
                     .scaledToFit()
                     .frame(width: size, height: size)
-                    .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
             } else {
                 Image(systemName: fallbackSymbol)
-                    .font(.system(size: size * 0.62, weight: .regular))
+                    .font(.system(size: size * 0.58, weight: .regular))
                     .foregroundStyle(tint)
                     .frame(width: size, height: size)
             }
