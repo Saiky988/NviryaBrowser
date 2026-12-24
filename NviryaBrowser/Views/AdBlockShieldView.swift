@@ -6,28 +6,34 @@ struct AdBlockShieldView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedTab: ShieldTab = .overview
-    @State private var newRuleText: String = ""
-    @State private var newListName: String = ""
-    @State private var newListURL: String = ""
-    @State private var showAddListAlert: Bool = false
+    @State private var newRuleText = ""
+    @State private var newListName = ""
+    @State private var newListURL = ""
+    @State private var showAddListAlert = false
 
-    enum ShieldTab: String, CaseIterable {
-        case overview = "Overview"
-        case rules = "Rules"
-        case lists = "Lists"
-        case log = "Log"
+    enum ShieldTab: CaseIterable {
+        case overview, rules, lists, log
+
+        func title(_ lang: AppLanguage) -> String {
+            switch self {
+            case .overview: return L10n.t("shield_tab_overview", lang: lang)
+            case .rules: return L10n.t("shield_tab_rules", lang: lang)
+            case .lists: return L10n.t("shield_tab_lists", lang: lang)
+            case .log: return L10n.t("shield_tab_log", lang: lang)
+            }
+        }
     }
 
-    private var currentHost: String {
-        appState.activeTab?.host ?? ""
-    }
+    private var lang: AppLanguage { appState.settings.language }
+    private func tr(_ key: String) -> String { L10n.t(key, lang: lang) }
+    private var currentHost: String { appState.activeTab?.host ?? "" }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 Picker("Section", selection: $selectedTab) {
                     ForEach(ShieldTab.allCases, id: \.self) { tab in
-                        Text(tab.rawValue).tag(tab)
+                        Text(tab.title(lang)).tag(tab)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -41,16 +47,16 @@ struct AdBlockShieldView: View {
                 case .log: logSection
                 }
             }
-            .navigationTitle("Nvirya Shield")
+            .navigationTitle(tr("shield_full_title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
+                    Button(tr("done")) { dismiss() }
                         .fontWeight(.semibold)
                 }
             }
             .alert("Import Filter List", isPresented: $showAddListAlert) {
-                TextField("List name", text: $newListName)
+                TextField("Name", text: $newListName)
                 TextField("https://.../list.txt", text: $newListURL)
                 Button("Import") {
                     let name = newListName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -62,51 +68,140 @@ struct AdBlockShieldView: View {
                     newListName = ""
                     newListURL = ""
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(tr("cancel"), role: .cancel) {}
             }
         }
         .presentationDetents([.medium, .large])
     }
 
-    // MARK: - Overview & Privacy Dashboard (#38, #74)
+    // MARK: - Overview
 
     private var overviewSection: some View {
         List {
-            // Live Stats Header (Updated in real time via Combine forwarding + persistent totals)
+            // Live Stats
             Section {
-                VStack(spacing: 10) {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                        statPill(title: L10n.t("shield_stats_network", lang: appState.settings.language), value: "\(appState.adBlock.blockedNetworkCount)", icon: "network.slash")
-                        statPill(title: L10n.t("shield_stats_hidden", lang: appState.settings.language), value: "\(appState.adBlock.hiddenCosmeticCount)", icon: "eye.slash")
-                        statPill(title: L10n.t("shield_stats_cleaned", lang: appState.settings.language), value: "\(appState.adBlock.cleanedTrackingURLCount)", icon: "link")
-                        statPill(title: L10n.t("shield_stats_popups", lang: appState.settings.language), value: "\(appState.adBlock.blockedPopupCount)", icon: "rectangle.badge.xmark")
-                    }
-                    if appState.adBlock.totalBlockedCount > 0 || appState.adBlock.cleanedTrackingURLCount > 0 {
-                        HStack {
-                            Text("Total: \(appState.adBlock.totalBlockedCount)")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Button(role: .destructive) {
-                                appState.adBlock.resetStats()
-                                HapticsManager.shared.tap()
-                            } label: {
-                                Text(L10n.t("clear", lang: appState.settings.language))
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(.red)
+                HStack(spacing: 0) {
+                    statColumn(value: "\(appState.adBlock.blockedNetworkCount)", label: tr("shield_stats_network"))
+                    statColumn(value: "\(appState.adBlock.hiddenCosmeticCount)", label: tr("shield_stats_hidden"))
+                    statColumn(value: "\(appState.adBlock.cleanedTrackingURLCount)", label: tr("shield_stats_cleaned"))
+                    statColumn(value: "\(appState.adBlock.blockedPopupCount)", label: tr("shield_stats_popups"))
+                }
+                .padding(.vertical, 4)
+
+                if appState.adBlock.totalBlockedCount > 0 || appState.adBlock.cleanedTrackingURLCount > 0 {
+                    HStack {
+                        Text("\(appState.adBlock.totalBlockedCount) \(tr("blocked"))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button(tr("clear"), role: .destructive) {
+                            appState.adBlock.resetStats()
+                            HapticsManager.shared.tap()
                         }
-                        .padding(.horizontal, 4)
+                        .font(.caption.weight(.medium))
+                        .buttonStyle(.plain)
                     }
                 }
-                .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
             }
 
+            // AdGuard Lite OTA Engine Card
+            Section(tr("shield_ota_title")) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text("v\(appState.adGuardUpdater.activeVersion)")
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                            Text(appState.adGuardUpdater.sourceKind == .ota ? tr("shield_ota_source_ota") : tr("shield_ota_source_bundle"))
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.secondary.opacity(0.14), in: Capsule())
+                                .foregroundStyle(.secondary)
+                        }
+
+                        if appState.adGuardUpdater.sourceKind == .ota && appState.adGuardUpdater.isVerifiedSignature {
+                            Label(tr("shield_ota_verified"), systemImage: "checkmark.seal")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        if let err = appState.adGuardUpdater.lastError {
+                            Text(err)
+                                .font(.caption2)
+                                .foregroundStyle(.red)
+                        } else if let checked = appState.adGuardUpdater.lastCheckedAt {
+                            Text(checked.formatted(date: .abbreviated, time: .shortened))
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        } else {
+                            Text(tr("shield_ota_never"))
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+
+                    Spacer()
+
+                    if appState.adGuardUpdater.isUpdating {
+                        ProgressView()
+                    }
+                }
+
+                Button {
+                    Task {
+                        let updated = await webManager.checkAndApplyAdGuardOTA(force: true)
+                        if updated {
+                            appState.showToast("\(tr("shield_ota_updated")) v\(appState.adGuardUpdater.activeVersion)")
+                            HapticsManager.shared.success()
+                        } else if let err = appState.adGuardUpdater.lastError {
+                            appState.showToast("\(tr("shield_ota_failed")): \(err)")
+                        } else {
+                            appState.showToast(tr("shield_ota_up_to_date"))
+                        }
+                    }
+                } label: {
+                    HStack {
+                        NVRowIcon(symbol: "arrow.triangle.2.circlepath", tint: .secondary)
+                        Text(appState.adGuardUpdater.isUpdating ? tr("shield_ota_checking") : tr("shield_ota_check"))
+                            .foregroundStyle(.primary)
+                    }
+                }
+                .disabled(appState.adGuardUpdater.isUpdating)
+
+                if appState.adGuardUpdater.hasPreviousBackup {
+                    Button {
+                        if appState.adGuardUpdater.rollbackToPrevious() {
+                            webManager.syncUserscriptsToOpenTabs()
+                            appState.showToast("v\(appState.adGuardUpdater.activeVersion)")
+                        }
+                    } label: {
+                        HStack {
+                            NVRowIcon(symbol: "arrow.uturn.backward", tint: .secondary)
+                            Text(tr("shield_ota_rollback"))
+                                .foregroundStyle(.primary)
+                        }
+                    }
+                }
+
+                if appState.adGuardUpdater.sourceKind == .ota {
+                    Button(role: .destructive) {
+                        appState.adGuardUpdater.resetToBundled()
+                        webManager.syncUserscriptsToOpenTabs()
+                        appState.showToast("v\(appState.adGuardUpdater.activeVersion)")
+                    } label: {
+                        HStack {
+                            NVRowIcon(symbol: "arrow.counterclockwise", tint: .red)
+                            Text(tr("shield_ota_reset"))
+                        }
+                    }
+                }
+            }
+
+            // Current Site
             if !currentHost.isEmpty {
-                Section("Current Site (\(currentHost))") {
+                Section(currentHost) {
                     let prof = appState.profile(forDomain: currentHost)
-                    Toggle("Shield Enabled on Site", isOn: Binding(
+                    Toggle(tr("shield_full_title"), isOn: Binding(
                         get: { prof.adBlockEnabled },
                         set: { enabled in
                             var updated = prof
@@ -119,29 +214,36 @@ struct AdBlockShieldView: View {
                         dismiss()
                         webManager.startElementPicker()
                     } label: {
-                        Label("Launch Element Picker", systemImage: "eyedropper")
+                        HStack {
+                            NVRowIcon(symbol: "eyedropper", tint: .secondary)
+                            Text(tr("element_picker")).foregroundStyle(.primary)
+                        }
                     }
                     Button(role: .destructive) {
                         Task {
                             await appState.privacy.clearWebsiteData(forDomain: currentHost)
-                            appState.showToast("Cleared data for \(currentHost)")
+                            appState.showToast(tr("cache_cleared_toast"))
                         }
                     } label: {
-                        Label("Clear Site Data & Cookies", systemImage: "trash")
+                        HStack {
+                            NVRowIcon(symbol: "trash", tint: .red)
+                            Text(tr("clear_all_data"))
+                        }
                     }
                 }
             }
 
-            Section("Protection Engines") {
-                Toggle("Built-in Network AdBlock", isOn: $appState.settings.adBlockEnabled)
-                Toggle("Cosmetic Filtering (AdGuard Lite)", isOn: $appState.settings.cosmeticFilteringEnabled)
-                Toggle("Pop-up & Popunder Blocker", isOn: $appState.settings.popupBlockerEnabled)
-                Toggle(L10n.t("redirect_prompt_toggle", lang: appState.settings.language), isOn: $appState.settings.redirectPromptEnabled)
-                Toggle("Tracking Parameter Removal", isOn: $appState.settings.trackingParamRemovalEnabled)
-                Toggle("Third-party Cookie Blocking", isOn: $appState.settings.blockThirdPartyCookies)
-                Toggle("Safe Browsing Warnings", isOn: $appState.settings.safeBrowsingEnabled)
+            // Engines
+            Section("Engines") {
+                Toggle("Network AdBlock", isOn: $appState.settings.adBlockEnabled)
+                Toggle("Cosmetic Filter (AdGuard Lite)", isOn: $appState.settings.cosmeticFilteringEnabled)
+                Toggle("Popup Blocker", isOn: $appState.settings.popupBlockerEnabled)
+                Toggle(tr("redirect_prompt_toggle"), isOn: $appState.settings.redirectPromptEnabled)
+                Toggle("Tracking Param Removal", isOn: $appState.settings.trackingParamRemovalEnabled)
+                Toggle("Block Third-Party Cookies", isOn: $appState.settings.blockThirdPartyCookies)
+                Toggle("Safe Browsing", isOn: $appState.settings.safeBrowsingEnabled)
                 Toggle("Clipboard Read Guard", isOn: $appState.settings.clipboardGuardEnabled)
-                Toggle("Anti-Fingerprinting Mitigations", isOn: $appState.settings.antiFingerprintEnabled)
+                Toggle("Anti-Fingerprinting", isOn: $appState.settings.antiFingerprintEnabled)
             }
             .onChange(of: appState.settings) { _, _ in
                 appState.saveState()
@@ -152,37 +254,28 @@ struct AdBlockShieldView: View {
                     )
                 }
             }
-
-            Section {
-                Text("Anti-fingerprinting reduces common browser entropy signals (e.g. hardware concurrency & memory clamping) within WebKit limits; it does not guarantee complete anonymity.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
         }
         .listStyle(.insetGrouped)
     }
 
-    private func statPill(title: String, value: String, icon: String) -> some View {
-        VStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.subheadline)
-                .foregroundStyle(appState.settings.accent.color)
+    private func statColumn(value: String, label: String) -> some View {
+        VStack(spacing: 2) {
             Text(value)
-                .font(.title3.bold().monospacedDigit())
-            Text(title)
+                .font(.title3.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.primary)
+            Text(label)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
-    // MARK: - Custom Rules & Element Hiding Rules (#24, #27)
+    // MARK: - Rules
 
     private var rulesSection: some View {
         List {
-            Section("Add Custom Rule (||domain^ or ##.selector)") {
+            Section("Add Rule") {
                 HStack {
                     TextField("||ads.example.com^ or ##.banner", text: $newRuleText)
                         .font(.subheadline.monospaced())
@@ -204,8 +297,7 @@ struct AdBlockShieldView: View {
 
             Section("Custom Rules (\(appState.adBlock.customRules.count))") {
                 if appState.adBlock.customRules.isEmpty {
-                    Text("No custom rules yet.")
-                        .foregroundStyle(.secondary)
+                    Text("No custom rules").font(.subheadline).foregroundStyle(.secondary)
                 } else {
                     ForEach(appState.adBlock.customRules, id: \.self) { rule in
                         Text(rule).font(.caption.monospaced())
@@ -220,11 +312,9 @@ struct AdBlockShieldView: View {
 
             if !currentHost.isEmpty {
                 let selectors = appState.profile(forDomain: currentHost).elementHidingSelectors
-                Section("Hidden Selectors on \(currentHost)") {
+                Section(currentHost) {
                     if selectors.isEmpty {
-                        Text("Use Element Picker to hide specific page elements.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        Text("No hidden elements").font(.subheadline).foregroundStyle(.secondary)
                     } else {
                         ForEach(selectors, id: \.self) { sel in
                             Text(sel).font(.caption.monospaced())
@@ -241,7 +331,7 @@ struct AdBlockShieldView: View {
         .listStyle(.insetGrouped)
     }
 
-    // MARK: - Filter Lists & Blocklist Update Manager (#23, #40)
+    // MARK: - Filter Lists
 
     private var listsSection: some View {
         List {
@@ -249,27 +339,29 @@ struct AdBlockShieldView: View {
                 Button {
                     Task {
                         await appState.adBlock.updateRemoteFilterLists()
-                        appState.showToast("Filter lists updated")
+                        appState.showToast("Lists updated")
                     }
                 } label: {
                     HStack {
-                        Label("Update All Filter Lists", systemImage: "arrow.triangle.2.circlepath")
+                        NVRowIcon(symbol: "arrow.triangle.2.circlepath", tint: .secondary)
+                        Text("Update Filter Lists").foregroundStyle(.primary)
                         Spacer()
-                        if appState.adBlock.isCompiling {
-                            ProgressView()
-                        }
+                        if appState.adBlock.isCompiling { ProgressView() }
                     }
                 }
                 Button {
                     showAddListAlert = true
                 } label: {
-                    Label("Import Custom Filter List URL", systemImage: "plus.circle")
+                    HStack {
+                        NVRowIcon(symbol: "plus", tint: .secondary)
+                        Text("Add Filter List URL").foregroundStyle(.primary)
+                    }
                 }
             } footer: {
-                Text("Compiled WebKit rules active: \(appState.adBlock.lastCompiledRuleCount)")
+                Text("Active WebKit rules: \(appState.adBlock.lastCompiledRuleCount)")
             }
 
-            Section("Subscribed Lists") {
+            Section("Subscribed") {
                 ForEach(appState.adBlock.filterLists.indices, id: \.self) { idx in
                     let list = appState.adBlock.filterLists[idx]
                     Toggle(isOn: Binding(
@@ -284,9 +376,9 @@ struct AdBlockShieldView: View {
                             }
                         }
                     )) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(list.name).font(.subheadline.weight(.medium))
-                            Text(list.lastUpdated != nil ? "Updated \(list.lastUpdated!.formatted(date: .abbreviated, time: .shortened)) · \(list.ruleCount) rules" : "Tap Update to download")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(list.name).font(.subheadline)
+                            Text(list.lastUpdated != nil ? "\(list.ruleCount) rules · \(list.lastUpdated!.formatted(date: .abbreviated, time: .shortened))" : "Not downloaded")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -297,21 +389,18 @@ struct AdBlockShieldView: View {
         .listStyle(.insetGrouped)
     }
 
-    // MARK: - Filtering Log (#39)
+    // MARK: - Log
 
     private var logSection: some View {
         List {
             if appState.adBlock.filteringLog.isEmpty {
-                ContentUnavailableView("No Filtering Events", systemImage: "shield", description: Text("Blocked trackers, pop-ups, and cleaned URLs will appear here."))
+                ContentUnavailableView("No Events", systemImage: "shield", description: Text("Blocked requests and cleaned links appear here."))
             } else {
                 ForEach(appState.adBlock.filteringLog) { entry in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
                             Text(entry.action.rawValue)
-                                .font(.caption2.bold())
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(badgeColor(for: entry.action).opacity(0.18), in: Capsule())
+                                .font(.caption2.weight(.semibold))
                                 .foregroundStyle(badgeColor(for: entry.action))
                             Text(entry.reason)
                                 .font(.caption2)

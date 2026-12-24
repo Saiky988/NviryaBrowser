@@ -51,6 +51,9 @@ struct NviryaBrowserApp: App {
                 if appState.settings.isDesktopWindowMode {
                     OrientationManager.applyDesktopMode(true)
                 }
+                Task {
+                    _ = await webManager.checkAndApplyAdGuardOTA(force: false)
+                }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.50) {
                     withAnimation(.easeOut(duration: 0.28)) {
                         showSplash = false
@@ -86,6 +89,10 @@ struct NviryaBrowserApp: App {
                     }
                 } else if newPhase == .active {
                     appState.spawnFreshStartPageIfIdleExceeded()
+                    webManager.sleepIdleWebViewsIfNeeded()
+                    Task {
+                        _ = await webManager.checkAndApplyAdGuardOTA(force: false)
+                    }
                 }
             }
         }

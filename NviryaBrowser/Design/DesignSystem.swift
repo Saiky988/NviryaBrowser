@@ -1,13 +1,29 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Spring Motion System (iOS 18 / iOS 26 Tactile Physics)
+// MARK: - Design Tokens (Quiet, Editorial, Zero AI Slop)
+
+enum NVSpace {
+    static let xs: CGFloat = 6
+    static let sm: CGFloat = 10
+    static let md: CGFloat = 16
+    static let lg: CGFloat = 20
+    static let xl: CGFloat = 28
+}
+
+enum NVRadius {
+    static let sm: CGFloat = 10
+    static let md: CGFloat = 14
+    static let lg: CGFloat = 18
+}
+
+// MARK: - Spring Motion System
 
 enum NVSpring {
-    static let snappy = Animation.spring(response: 0.28, dampingFraction: 0.76, blendDuration: 0.1)
-    static let bouncy = Animation.spring(response: 0.40, dampingFraction: 0.66, blendDuration: 0.14)
-    static let smooth = Animation.spring(response: 0.44, dampingFraction: 0.86, blendDuration: 0.16)
-    static let interactive = Animation.interactiveSpring(response: 0.26, dampingFraction: 0.80, blendDuration: 0.08)
+    static let snappy = Animation.spring(response: 0.26, dampingFraction: 0.80, blendDuration: 0.08)
+    static let bouncy = Animation.spring(response: 0.36, dampingFraction: 0.72, blendDuration: 0.12)
+    static let smooth = Animation.spring(response: 0.40, dampingFraction: 0.88, blendDuration: 0.14)
+    static let interactive = Animation.interactiveSpring(response: 0.24, dampingFraction: 0.82, blendDuration: 0.06)
 }
 
 // MARK: - Haptics
@@ -24,14 +40,14 @@ final class HapticsManager {
     private let notifyGen = UINotificationFeedbackGenerator()
 
     func tap() { guard isEnabled else { return }; lightGen.impactOccurred() }
-    func pop() { guard isEnabled else { return }; softGen.impactOccurred(intensity: 0.85) }
+    func pop() { guard isEnabled else { return }; softGen.impactOccurred(intensity: 0.8) }
     func medium() { guard isEnabled else { return }; mediumGen.impactOccurred() }
     func select() { guard isEnabled else { return }; selectionGen.selectionChanged() }
     func success() { guard isEnabled else { return }; notifyGen.notificationOccurred(.success) }
     func warning() { guard isEnabled else { return }; notifyGen.notificationOccurred(.warning) }
 }
 
-// MARK: - Native iOS 18 & iOS 26 Liquid Glass Surfaces
+// MARK: - Adaptive Glass Surfaces (iOS 18 Material / iOS 26 Liquid Glass)
 
 struct NVGlassSurfaceModifier: ViewModifier {
     var cornerRadius: CGFloat
@@ -56,19 +72,9 @@ struct NVGlassSurfaceModifier: ViewModifier {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.45),
-                                Color.primary.opacity(0.06)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.65
-                    )
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
             )
-            .shadow(color: Color.black.opacity(0.08), radius: 12, x: 0, y: 4)
+            .shadow(color: Color.black.opacity(0.07), radius: 10, x: 0, y: 3)
     }
 }
 
@@ -94,21 +100,14 @@ struct NVGlassCapsuleModifier: ViewModifier {
             .background(.regularMaterial, in: Capsule())
             .overlay(
                 Capsule()
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.48), Color.primary.opacity(0.08)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.65
-                    )
+                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5)
             )
-            .shadow(color: Color.black.opacity(0.10), radius: 10, x: 0, y: 4)
+            .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 3)
     }
 }
 
 extension View {
-    func nvGlassCard(cornerRadius: CGFloat = 20, interactive: Bool = false) -> some View {
+    func nvGlassCard(cornerRadius: CGFloat = NVRadius.lg, interactive: Bool = false) -> some View {
         modifier(NVGlassSurfaceModifier(cornerRadius: cornerRadius, isInteractive: interactive))
     }
 
@@ -117,17 +116,17 @@ extension View {
     }
 }
 
-// MARK: - Tactile Bouncy Button Style
+// MARK: - Subtle Tactile Button Style
 
 struct NVSpringButtonStyle: ButtonStyle {
-    var scale: CGFloat = 0.92
+    var scale: CGFloat = 0.94
     var haptic: Bool = true
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? scale : 1.0)
-            .opacity(configuration.isPressed ? 0.85 : 1.0)
-            .animation(NVSpring.bouncy, value: configuration.isPressed)
+            .opacity(configuration.isPressed ? 0.78 : 1.0)
+            .animation(NVSpring.snappy, value: configuration.isPressed)
             .onChange(of: configuration.isPressed) { _, pressed in
                 if pressed && haptic {
                     HapticsManager.shared.tap()
@@ -136,11 +135,28 @@ struct NVSpringButtonStyle: ButtonStyle {
     }
 }
 
-// MARK: - Chrome-Style Adaptive Splash Overlay (Light #FFFFFF / Dark #111317)
+// MARK: - Monochrome Row Icon (Replaces rainbow squircle icon walls)
+
+struct NVRowIcon: View {
+    let symbol: String
+    var tint: Color = .secondary
+    var size: CGFloat = 17
+    var boxWidth: CGFloat = 24
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size, weight: .regular))
+            .symbolRenderingMode(.hierarchical)
+            .foregroundStyle(tint)
+            .frame(width: boxWidth, alignment: .center)
+    }
+}
+
+// MARK: - Minimal Adaptive Launch Overlay
 
 struct NVSplashOverlayView: View {
     @Environment(\.colorScheme) private var colorScheme
-    @State private var logoScale: CGFloat = 0.94
+    @State private var logoScale: CGFloat = 0.96
     @State private var wordmarkOpacity: Double = 0.0
 
     var body: some View {
@@ -151,21 +167,21 @@ struct NVSplashOverlayView: View {
             Image("LaunchLogo")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 108, height: 108)
+                .frame(width: 84, height: 84)
                 .scaleEffect(logoScale)
 
             VStack {
                 Spacer()
                 Text("Nvirya")
-                    .font(.system(size: 23, weight: .semibold, design: .rounded))
-                    .tracking(0.4)
-                    .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.55) : Color.black.opacity(0.36))
+                    .font(.system(size: 19, weight: .medium, design: .default))
+                    .tracking(0.3)
+                    .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.45) : Color.black.opacity(0.32))
                     .opacity(wordmarkOpacity)
                     .padding(.bottom, 34)
             }
         }
         .onAppear {
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
+            withAnimation(.easeOut(duration: 0.28)) {
                 logoScale = 1.0
                 wordmarkOpacity = 1.0
             }
@@ -226,7 +242,7 @@ struct SelectAllAddressField: UIViewRepresentable {
     }
 }
 
-// MARK: - Orientation Manager (Supports BOTH Portrait & Landscape in All Modes)
+// MARK: - Orientation Manager
 
 enum OrientationManager {
     static var currentMask: UIInterfaceOrientationMask {
@@ -235,7 +251,6 @@ enum OrientationManager {
 
     @MainActor
     static func applyDesktopMode(_ enabled: Bool) {
-        // PC Mode explicitly supports both Portrait AND Landscape freely!
         guard let scene = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
             .first else { return }
@@ -245,7 +260,7 @@ enum OrientationManager {
     }
 }
 
-// MARK: - Native Hairline Divider
+// MARK: - Hairline Divider
 
 struct NVDivider: View {
     var body: some View {
@@ -255,7 +270,7 @@ struct NVDivider: View {
     }
 }
 
-// MARK: - High-Performance In-Memory Favicon Cache (Zero Start Page Lag)
+// MARK: - In-Memory Favicon Cache
 
 @MainActor
 final class FaviconImageCache {
@@ -303,13 +318,13 @@ final class FaviconImageCache {
     }
 }
 
-// MARK: - Real Website Favicon View (Cached, Zero-Lag, SF Symbol Fallback)
+// MARK: - Website Favicon View
 
 struct WebsiteFaviconView: View {
     let urlString: String
     var fallbackSymbol: String = "globe"
-    var size: CGFloat = 30
-    var tint: Color = .accentColor
+    var size: CGFloat = 28
+    var tint: Color = .secondary
 
     @State private var loadedImage: UIImage?
 
@@ -324,10 +339,10 @@ struct WebsiteFaviconView: View {
                     .resizable()
                     .scaledToFit()
                     .frame(width: size, height: size)
-                    .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
             } else {
                 Image(systemName: fallbackSymbol)
-                    .font(.system(size: size * 0.68, weight: .medium))
+                    .font(.system(size: size * 0.62, weight: .regular))
                     .foregroundStyle(tint)
                     .frame(width: size, height: size)
             }
@@ -343,20 +358,5 @@ struct WebsiteFaviconView: View {
             }
             loadedImage = await FaviconImageCache.shared.loadImage(forHost: host)
         }
-    }
-}
-
-// MARK: - Apple-Style Colored Squircle Settings Icon Badge
-
-struct NVSettingsIcon: View {
-    let symbol: String
-    let color: Color
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 28, height: 28)
-            .background(color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }

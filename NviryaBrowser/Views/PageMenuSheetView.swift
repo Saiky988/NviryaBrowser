@@ -1,7 +1,10 @@
 import SwiftUI
 
-/// Native Safari iOS 18-style Bottom Page Menu Sheet with animated `( 100% )` -> 1s -> `( a | A )`
-/// ±25% Zoom Pill (50%–300%), full PC Mode density support, and zero scroll-reset.
+/// Clean Safari-style Page Menu sheet:
+/// - Compact site header
+/// - 4-tile quick-action row (zero rainbow icon wall!)
+/// - Animated `a | 100% | A` zoom pill
+/// - Concise grouped list with monochrome SF Symbols and `.primary` labels
 struct PageMenuSheetView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var webManager: WebViewManager
@@ -9,7 +12,7 @@ struct PageMenuSheetView: View {
 
     var onShare: ([Any]) -> Void = { _ in }
 
-    @State private var showZoomPercent: Bool = true
+    @State private var showZoomPercent = true
     @State private var zoomFadeTask: Task<Void, Never>? = nil
 
     private var lang: AppLanguage { appState.settings.language }
@@ -22,7 +25,7 @@ struct PageMenuSheetView: View {
     var body: some View {
         NavigationStack {
             List {
-                // Header: Real Website Favicon + Title + Host + Share
+                // Header
                 if let tab = activeTab {
                     Section {
                         HStack(spacing: 12) {
@@ -30,19 +33,15 @@ struct PageMenuSheetView: View {
                                 Image("LaunchLogo")
                                     .resizable()
                                     .scaledToFit()
-                                    .frame(width: 34, height: 34)
+                                    .frame(width: 30, height: 30)
                             } else {
-                                WebsiteFaviconView(
-                                    urlString: tab.urlString,
-                                    fallbackSymbol: "globe",
-                                    size: 34,
-                                    tint: appState.settings.accent.color
-                                )
+                                WebsiteFaviconView(urlString: tab.urlString, size: 30, tint: .secondary)
                             }
 
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(tab.title.isEmpty ? tr("start_page") : tab.title)
                                     .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
                                     .lineLimit(1)
                                 Text(tab.host.isEmpty ? "Nvirya Browser" : tab.host)
                                     .font(.caption)
@@ -59,9 +58,10 @@ struct PageMenuSheetView: View {
                                     }
                                 } label: {
                                     Image(systemName: "square.and.arrow.up")
-                                        .font(.subheadline.weight(.semibold))
-                                        .frame(width: 34, height: 34)
-                                        .background(Color.secondary.opacity(0.14), in: Circle())
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .frame(width: 32, height: 32)
+                                        .background(Color.secondary.opacity(0.12), in: Circle())
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -70,17 +70,57 @@ struct PageMenuSheetView: View {
                     }
                 }
 
-                // Animated Zoom Pill: Shows ( 100% ) on open/tap -> fades after 1s into ( a | A ), ±25% per tap
+                // Quick Action Row (4 clean monochrome tiles)
+                Section {
+                    HStack(spacing: 10) {
+                        if let tab = activeTab, !tab.isStartPage {
+                            quickTile(
+                                icon: appState.isBookmarked(tab.urlString) ? "bookmark.fill" : "bookmark",
+                                label: tr("add_bookmark"),
+                                active: appState.isBookmarked(tab.urlString)
+                            ) {
+                                appState.toggleBookmarkForActiveTab()
+                                dismiss()
+                            }
+
+                            quickTile(icon: "doc.plaintext", label: tr("reader_mode")) {
+                                dismiss()
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                                    Task {
+                                        _ = await webManager.extractReaderArticle()
+                                        appState.activeSheet = .reader
+                                    }
+                                }
+                            }
+                        } else {
+                            quickTile(icon: "book", label: tr("bookmarks")) {
+                                openSheetAfterDismiss(.bookmarks)
+                            }
+                            quickTile(icon: "eyeglasses", label: tr("reading_list")) {
+                                openSheetAfterDismiss(.bookmarks)
+                            }
+                        }
+
+                        quickTile(icon: "arrow.down.circle", label: tr("downloads")) {
+                            openSheetAfterDismiss(.downloads)
+                        }
+
+                        quickTile(icon: "gearshape", label: tr("settings")) {
+                            openSheetAfterDismiss(.settings)
+                        }
+                    }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                    .listRowBackground(Color.clear)
+                }
+
+                // Zoom Pill
                 if let tab = activeTab, !tab.isStartPage {
-                    Section(tr("page_zoom")) {
+                    Section {
                         ZStack {
-                            // Split ( a | A ) Controls
                             HStack(spacing: 0) {
-                                Button {
-                                    stepZoom(by: -0.25, for: tab.id)
-                                } label: {
+                                Button { stepZoom(by: -0.25, for: tab.id) } label: {
                                     Text("a")
-                                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                                        .font(.system(size: 15, weight: .semibold, design: .rounded))
                                         .foregroundStyle(currentZoom <= 0.501 ? Color.secondary.opacity(0.35) : Color.primary)
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                                         .contentShape(Rectangle())
@@ -89,14 +129,12 @@ struct PageMenuSheetView: View {
                                 .disabled(currentZoom <= 0.501)
 
                                 Rectangle()
-                                    .fill(Color.primary.opacity(0.14))
-                                    .frame(width: 1, height: 22)
+                                    .fill(Color.primary.opacity(0.12))
+                                    .frame(width: 0.75, height: 20)
 
-                                Button {
-                                    stepZoom(by: 0.25, for: tab.id)
-                                } label: {
+                                Button { stepZoom(by: 0.25, for: tab.id) } label: {
                                     Text("A")
-                                        .font(.system(size: 21, weight: .semibold, design: .rounded))
+                                        .font(.system(size: 20, weight: .semibold, design: .rounded))
                                         .foregroundStyle(currentZoom >= 2.999 ? Color.secondary.opacity(0.35) : Color.primary)
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                                         .contentShape(Rectangle())
@@ -107,64 +145,35 @@ struct PageMenuSheetView: View {
                             .opacity(showZoomPercent ? 0 : 1)
                             .allowsHitTesting(!showZoomPercent)
 
-                            // Centered ( 100% ) Indicator
                             Text("\(zoomPercent)%")
-                                .font(.system(size: 17, weight: .bold, design: .rounded).monospacedDigit())
+                                .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
                                 .foregroundStyle(abs(currentZoom - 1.0) > 0.01 ? appState.settings.accent.color : Color.primary)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .contentShape(Rectangle())
                                 .opacity(showZoomPercent ? 1 : 0)
                                 .onTapGesture {
-                                    withAnimation(.easeInOut(duration: 0.24)) {
-                                        showZoomPercent = false
-                                    }
+                                    withAnimation(.easeInOut(duration: 0.22)) { showZoomPercent = false }
                                 }
                                 .allowsHitTesting(showZoomPercent)
                         }
-                        .frame(height: 44)
-                        .background(Color.secondary.opacity(0.11), in: Capsule())
+                        .frame(height: 40)
+                        .background(Color.secondary.opacity(0.10), in: Capsule())
                         .onLongPressGesture {
                             webManager.setPageZoom(1.0, for: tab.id)
                             flashZoomPercentage()
                             HapticsManager.shared.success()
                         }
-                        .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
-                        .onAppear {
-                            flashZoomPercentage()
-                        }
-                        .onDisappear {
-                            zoomFadeTask?.cancel()
-                        }
+                        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                        .onAppear { flashZoomPercentage() }
+                        .onDisappear { zoomFadeTask?.cancel() }
                     }
                 }
 
-                // Core Page & Display Actions
+                // Display & Offline
                 if let tab = activeTab, !tab.isStartPage {
-                    Section {
-                        menuRow(
-                            icon: appState.isBookmarked(tab.urlString) ? "bookmark.fill" : "bookmark",
-                            color: .orange,
-                            title: appState.isBookmarked(tab.urlString) ? tr("remove_bookmark") : tr("add_bookmark")
-                        ) {
-                            appState.toggleBookmarkForActiveTab()
-                            dismiss()
-                        }
-
-                        menuRow(icon: "eyeglasses", color: .blue, title: tr("add_reading_list")) {
-                            appState.addToReadingList(title: tab.title, urlString: tab.urlString)
-                            dismiss()
-                        }
-
-                        menuRow(icon: "doc.plaintext", color: .teal, title: tr("reader_mode")) {
-                            dismiss()
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                                appState.activeSheet = .reader
-                            }
-                        }
-
+                    Section(tr("section_display")) {
                         menuRow(
                             icon: tab.devicePreset.isDesktop ? "iphone" : "desktopcomputer",
-                            color: .indigo,
                             title: tab.devicePreset.isDesktop ? tr("mobile_site") : tr("desktop_site")
                         ) {
                             let next: DevicePreset = tab.devicePreset.isDesktop ? .automatic : .macSafari
@@ -173,55 +182,79 @@ struct PageMenuSheetView: View {
                         }
 
                         menuRow(
-                            icon: tab.isDarkModeInjected ? "sun.max.fill" : "moon.fill",
-                            color: .purple,
+                            icon: tab.isDarkModeInjected ? "sun.max" : "moon",
                             title: tr("dark_mode")
                         ) {
                             webManager.toggleDarkModeInjection(for: tab.id)
                             dismiss()
                         }
 
-                        menuRow(icon: "translate", color: .cyan, title: tr("translate_page")) {
-                            let target = tab.urlString
+                        menuRow(icon: "eyeglasses", title: tr("add_reading_list")) {
                             dismiss()
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                                appState.activeSheet = .quickTranslate(target)
+                            Task {
+                                let art = await webManager.extractReaderArticle()
+                                let txt = art?.blocks.map(\.text).joined(separator: "\n\n")
+                                appState.addToReadingList(title: tab.title, urlString: tab.urlString, offlineText: txt)
                             }
                         }
 
-                        menuRow(icon: "link", color: .green, title: tr("copy_url")) {
+                        menuRow(icon: "translate", title: tr("translate_page")) {
+                            let target = tab.urlString
+                            openSheetAfterDismiss(.quickTranslate(target))
+                        }
+
+                        menuRow(icon: "archivebox", title: tr("save_webarchive")) {
+                            dismiss()
+                            Task {
+                                if let url = await webManager.exportWebArchive() {
+                                    appState.showToast(tr("saved_offline_toast"))
+                                    onShare([url])
+                                }
+                            }
+                        }
+
+                        menuRow(icon: "doc.richtext", title: tr("save_pdf")) {
+                            dismiss()
+                            Task {
+                                if let data = await webManager.captureFullPagePDFData(),
+                                   let url = appState.downloads.saveExportedData(
+                                       data,
+                                       filename: "\(tab.host.isEmpty ? "page" : tab.host).pdf",
+                                       mime: "application/pdf"
+                                   ) {
+                                    onShare([url])
+                                }
+                            }
+                        }
+
+                        menuRow(icon: "link", title: tr("copy_url")) {
                             if let u = tab.url {
                                 let clean = appState.adBlock.cleanURL(u).url.absoluteString
                                 appState.copyToClipboard(clean, sourceHost: tab.host)
-                                appState.showToast("Copied Clean URL")
+                                appState.showToast(tr("copied_clean_url"))
                             }
                             dismiss()
                         }
 
-                        menuRow(icon: "qrcode", color: .gray, title: tr("qr_code")) {
-                            let url = tab.urlString
-                            dismiss()
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                                appState.activeSheet = .qrGenerator(url)
-                            }
+                        menuRow(icon: "qrcode", title: tr("qr_code")) {
+                            openSheetAfterDismiss(.qrGenerator(tab.urlString))
                         }
                     }
                 }
 
-                // Multitasking: Floating Bubbles (Zalo-style), Split View, PC Mode
-                Section {
+                // Multitasking
+                Section(tr("section_multitask")) {
                     if let tab = activeTab {
-                        menuRow(icon: "bubble.left.and.bubble.right.fill", color: .blue, title: tr("popout_bubble")) {
+                        menuRow(icon: "bubble.left", title: tr("popout_bubble")) {
                             dismiss()
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
                                 appState.popOutToFloatingBubble(tabID: tab.id)
                             }
                         }
                     }
 
                     menuRow(
-                        icon: "rectangle.split.2x1.fill",
-                        color: .mint,
+                        icon: "rectangle.split.2x1",
                         title: appState.isSplitViewEnabled ? tr("exit_split") : tr("open_split_view")
                     ) {
                         toggleSplitView()
@@ -230,7 +263,6 @@ struct PageMenuSheetView: View {
 
                     menuRow(
                         icon: "macbook",
-                        color: .cyan,
                         title: appState.settings.isDesktopWindowMode ? tr("pc_mode_on") : tr("desktop_mode")
                     ) {
                         let next = !appState.settings.isDesktopWindowMode
@@ -245,51 +277,55 @@ struct PageMenuSheetView: View {
                     }
                 }
 
-                // Shield, DevTools & Advanced Utilities
-                Section {
-                    menuRow(icon: "shield.lefthalf.filled", color: .green, title: tr("shield_title")) {
+                // Privacy, DevTools & Utilities (all monochrome, clean hierarchy)
+                Section(tr("section_tools")) {
+                    menuRow(
+                        icon: "shield.lefthalf.filled",
+                        title: tr("shield_full_title"),
+                        trailing: "\(appState.adBlock.totalBlockedCount)"
+                    ) {
                         openSheetAfterDismiss(.adBlock)
                     }
 
                     if activeTab?.isStartPage == false {
-                        menuRow(icon: "eyedropper", color: .pink, title: tr("element_picker")) {
+                        menuRow(icon: "eyedropper", title: tr("element_picker")) {
                             dismiss()
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
                                 webManager.startElementPicker()
                             }
                         }
                     }
 
-                    menuRow(icon: "hammer.fill", color: .orange, title: tr("devtools")) {
+                    menuRow(icon: "hammer", title: tr("devtools")) {
                         openSheetAfterDismiss(.devTools)
                     }
 
-                    menuRow(icon: "lock.shield.fill", color: .teal, title: tr("website_inspector")) {
+                    menuRow(icon: "lock.shield", title: tr("website_inspector")) {
                         openSheetAfterDismiss(.websiteInspector)
                     }
 
-                    menuRow(icon: "arrow.down.circle.fill", color: .blue, title: tr("downloads")) {
-                        openSheetAfterDismiss(.downloads)
-                    }
-
-                    menuRow(icon: "book.fill", color: .indigo, title: tr("bookmarks")) {
+                    menuRow(icon: "book", title: tr("bookmarks")) {
                         openSheetAfterDismiss(.bookmarks)
                     }
 
-                    menuRow(icon: "note.text", color: .yellow, title: tr("site_notes")) {
+                    menuRow(icon: "note.text", title: tr("site_notes")) {
                         openSheetAfterDismiss(.siteNotes)
                     }
 
-                    menuRow(icon: "doc.on.clipboard", color: .gray, title: tr("clipboard_helper")) {
+                    menuRow(icon: "doc.on.clipboard", title: tr("clipboard_helper")) {
                         openSheetAfterDismiss(.clipboardHelper)
                     }
 
-                    menuRow(icon: "play.rectangle.fill", color: .red, title: tr("media_controls")) {
+                    menuRow(icon: "play.rectangle", title: tr("media_controls")) {
                         openSheetAfterDismiss(.mediaPanel)
                     }
 
-                    menuRow(icon: "gearshape.fill", color: .gray, title: tr("settings")) {
-                        openSheetAfterDismiss(.settings)
+                    menuRow(icon: "scroll", title: tr("userscripts_nav")) {
+                        openSheetAfterDismiss(.userscripts)
+                    }
+
+                    menuRow(icon: "command", title: tr("commands")) {
+                        openSheetAfterDismiss(.commandPalette)
                     }
                 }
             }
@@ -307,8 +343,44 @@ struct PageMenuSheetView: View {
         .presentationDragIndicator(.visible)
     }
 
+    private func quickTile(icon: String, label: String, active: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(active ? appState.settings.accent.color : Color.primary)
+                Text(label)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: NVRadius.md, style: .continuous))
+        }
+        .buttonStyle(NVSpringButtonStyle(scale: 0.95))
+    }
+
+    private func menuRow(icon: String, title: String, trailing: String? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                NVRowIcon(symbol: icon, tint: .secondary)
+                Text(title)
+                    .foregroundStyle(Color.primary)
+                Spacer()
+                if let trailing {
+                    Text(trailing)
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     private func stepZoom(by delta: Double, for tabID: UUID) {
-        // Snap cleanly to 25% increments between 50% and 300%
         let raw = currentZoom + delta
         let snapped = (raw * 4.0).rounded() / 4.0
         let clamped = min(3.0, max(0.5, snapped))
@@ -318,34 +390,19 @@ struct PageMenuSheetView: View {
 
     private func flashZoomPercentage() {
         zoomFadeTask?.cancel()
-        withAnimation(.easeInOut(duration: 0.20)) {
-            showZoomPercent = true
-        }
+        withAnimation(.easeInOut(duration: 0.18)) { showZoomPercent = true }
         zoomFadeTask = Task {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                withAnimation(.easeInOut(duration: 0.30)) {
-                    showZoomPercent = false
-                }
-            }
-        }
-    }
-
-    private func menuRow(icon: String, color: Color, title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                NVSettingsIcon(symbol: icon, color: color)
-                Text(title)
-                    .foregroundStyle(.primary)
-                Spacer()
+                withAnimation(.easeInOut(duration: 0.28)) { showZoomPercent = false }
             }
         }
     }
 
     private func openSheetAfterDismiss(_ sheet: AppState.ActiveSheet) {
         dismiss()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
             appState.activeSheet = sheet
         }
     }

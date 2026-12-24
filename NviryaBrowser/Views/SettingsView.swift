@@ -7,56 +7,32 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedPhotoItem: PhotosPickerItem?
-    @State private var showImportConfigAlert: Bool = false
-    @State private var importConfigJSON: String = ""
-    @State private var dohTestResult: String = ""
-    @State private var isTestingDoH: Bool = false
-    @State private var showPCRestartAlert: Bool = false
+    @State private var showImportConfigAlert = false
+    @State private var importConfigJSON = ""
+    @State private var dohTestResult = ""
+    @State private var isTestingDoH = false
+    @State private var showPCRestartAlert = false
 
     private var lang: AppLanguage { appState.settings.language }
     private func tr(_ key: String) -> String { L10n.t(key, lang: lang) }
 
     private var appVersionDisplay: String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "15"
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.0.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         return "\(short) (\(build))"
     }
 
     var body: some View {
         NavigationStack {
             List {
-                // Brand Banner Header
-                Section {
-                    HStack(spacing: 14) {
-                        Image("LaunchLogo")
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 52, height: 52)
-                            .padding(6)
-                            .background(Color(uiColor: .tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Nvirya Browser")
-                                .font(.headline)
-                            Text("iOS Native · v\(appVersionDisplay)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                    }
-                    .padding(.vertical, 4)
-                }
-
-                // General & i18n Language (VI / EN / ZH)
+                // Quiet General Section
                 Section(tr("general")) {
                     Picker(selection: $appState.settings.language) {
                         ForEach(AppLanguage.allCases) { l in
                             Text(l.displayName).tag(l)
                         }
                     } label: {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "globe", color: .blue)
-                            Text(tr("language"))
-                        }
+                        rowLabel(tr("language"), icon: "globe")
                     }
 
                     Picker(selection: $appState.settings.searchEngine) {
@@ -64,10 +40,7 @@ struct SettingsView: View {
                             Text(eng.rawValue).tag(eng)
                         }
                     } label: {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "magnifyingglass", color: .indigo)
-                            Text(tr("search_engine"))
-                        }
+                        rowLabel(tr("search_engine"), icon: "magnifyingglass")
                     }
 
                     if appState.settings.searchEngine == .custom {
@@ -78,10 +51,7 @@ struct SettingsView: View {
                     }
 
                     Toggle(isOn: $appState.settings.searchSuggestionsEnabled) {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "text.magnifyingglass", color: .teal)
-                            Text(tr("search_suggestions"))
-                        }
+                        rowLabel(tr("search_suggestions"), icon: "text.magnifyingglass")
                     }
 
                     Picker(selection: $appState.settings.autoNewTabIntervalMinutes) {
@@ -90,35 +60,28 @@ struct SettingsView: View {
                         Text(tr("auto_new_tab_45")).tag(45)
                         Text(tr("auto_new_tab_60")).tag(60)
                     } label: {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "timer", color: .green)
-                            Text(tr("auto_new_tab"))
-                        }
+                        rowLabel(tr("auto_new_tab"), icon: "clock")
                     }
                 }
 
-                // Appearance & Start Page
+                // Appearance
                 Section(tr("appearance")) {
                     Picker(selection: $appState.settings.theme) {
                         ForEach(ThemePreference.allCases) { t in
-                            Text(t.rawValue).tag(t)
+                            Text(t.localizedName(lang)).tag(t)
                         }
                     } label: {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "circle.lefthalf.filled", color: .purple)
-                            Text(tr("theme"))
-                        }
+                        rowLabel(tr("theme"), icon: "circle.lefthalf.filled")
                     }
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "paintpalette.fill", color: appState.settings.accent.color)
-                            Text(tr("accent_color"))
-                        }
-                        HStack(spacing: 12) {
+                    HStack {
+                        rowLabel(tr("accent_color"), icon: "paintpalette")
+                        Spacer()
+                        HStack(spacing: 10) {
                             ForEach(AccentPreset.allCases) { preset in
+                                let selected = appState.settings.accent == preset
                                 Button {
-                                    withAnimation(NVSpring.bouncy) {
+                                    withAnimation(NVSpring.snappy) {
                                         appState.settings.accent = preset
                                         appState.saveState()
                                     }
@@ -126,26 +89,23 @@ struct SettingsView: View {
                                 } label: {
                                     Circle()
                                         .fill(preset.color)
-                                        .frame(width: 28, height: 28)
-                                        .overlay(
-                                            Circle()
-                                                .strokeBorder(Color.primary, lineWidth: appState.settings.accent == preset ? 2.5 : 0)
-                                                .padding(-3)
-                                        )
+                                        .frame(width: 22, height: 22)
+                                        .overlay {
+                                            if selected {
+                                                Image(systemName: "checkmark")
+                                                    .font(.system(size: 10, weight: .bold))
+                                                    .foregroundStyle(.white)
+                                            }
+                                        }
                                 }
-                                .buttonStyle(NVSpringButtonStyle())
+                                .buttonStyle(.plain)
                             }
                         }
-                        .padding(.leading, 40)
                     }
-                    .padding(.vertical, 4)
 
                     PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "photo.fill", color: .pink)
-                            Text(tr("choose_bg"))
-                                .foregroundStyle(.primary)
-                        }
+                        rowLabel(tr("choose_bg"), icon: "photo")
+                            .foregroundStyle(.primary)
                     }
 
                     if appState.homeBackgroundImage != nil {
@@ -153,14 +113,14 @@ struct SettingsView: View {
                             appState.saveHomeBackground(nil)
                         } label: {
                             HStack(spacing: 12) {
-                                NVSettingsIcon(symbol: "trash.fill", color: .red)
+                                NVRowIcon(symbol: "trash", tint: .red)
                                 Text(tr("remove_bg"))
                             }
                         }
                     }
                 }
 
-                // Browser Desktop Mode (PC Scale + Landscape) & Layout
+                // Layout
                 Section(tr("layout_feel")) {
                     Toggle(isOn: Binding(
                         get: { appState.settings.isDesktopWindowMode },
@@ -172,26 +132,17 @@ struct SettingsView: View {
                             showPCRestartAlert = true
                         }
                     )) {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "desktopcomputer", color: .cyan)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(tr("desktop_mode"))
-                                Text(tr("pc_mode_desc"))
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        rowLabel(tr("desktop_mode"), icon: "desktopcomputer")
                     }
 
                     if appState.settings.isDesktopWindowMode {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Text(tr("desktop_scale"))
-                                    .font(.subheadline)
+                                Text(tr("desktop_scale")).font(.subheadline)
                                 Spacer()
                                 Text("\(Int(appState.settings.desktopPageZoom * 100))%")
-                                    .font(.subheadline.monospacedDigit().weight(.semibold))
-                                    .foregroundStyle(appState.settings.accent.color)
+                                    .font(.subheadline.monospacedDigit())
+                                    .foregroundStyle(.secondary)
                             }
                             Slider(value: $appState.settings.desktopPageZoom, in: 0.50...3.00, step: 0.05) { editing in
                                 if !editing {
@@ -200,70 +151,43 @@ struct SettingsView: View {
                                 }
                             }
                         }
-                        .padding(.vertical, 2)
                     }
 
                     Picker(selection: $appState.settings.toolbarPosition) {
                         ForEach(ToolbarPosition.allCases) { pos in
-                            Text(pos.rawValue).tag(pos)
+                            Text(pos.localizedName(lang)).tag(pos)
                         }
                     } label: {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "dock.rectangle", color: .blue)
-                            Text(tr("address_bar_pos"))
-                        }
+                        rowLabel(tr("address_bar_pos"), icon: "dock.rectangle")
                     }
 
                     Toggle(isOn: $appState.settings.toolbarAutoHide) {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "arrow.up.and.down", color: .orange)
-                            Text(tr("auto_hide_bar"))
-                        }
+                        rowLabel(tr("auto_hide_bar"), icon: "arrow.up.and.down")
                     }
 
                     Toggle(isOn: $appState.settings.showFloatingActionButton) {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "command", color: .mint)
-                            Text(tr("fab_toggle"))
-                        }
+                        rowLabel(tr("fab_toggle"), icon: "command")
                     }
 
                     Toggle(isOn: $appState.settings.showDevToolsFloatingButton) {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "hammer.fill", color: .gray)
-                            Text(tr("devtools_fab"))
-                        }
+                        rowLabel(tr("devtools_fab"), icon: "hammer")
                     }
 
                     Toggle(isOn: $appState.settings.hapticsEnabled) {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "iphone.radiowaves.left.and.right", color: .green)
-                            Text(tr("haptics"))
-                        }
+                        rowLabel(tr("haptics"), icon: "iphone.radiowaves.left.and.right")
                     }
 
                     NavigationLink {
                         ToolbarCustomizerView()
                     } label: {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "slider.horizontal.3", color: .indigo)
-                            Text(tr("customize_toolbar"))
-                        }
+                        rowLabel(tr("customize_toolbar"), icon: "slider.horizontal.3")
                     }
                 }
 
-                // Background Execution (YouTube Background Audio & Countdown Keep-Alive)
-                Section {
+                // Background & Memory
+                Section(tr("bg_section")) {
                     Toggle(isOn: $appState.settings.backgroundKeepAliveEnabled) {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "waveform.circle.fill", color: .purple)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(tr("bg_keep_alive"))
-                                Text(tr("bg_keep_alive_desc"))
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        rowLabel(tr("bg_keep_alive"), icon: "waveform")
                     }
 
                     if appState.settings.backgroundKeepAliveEnabled {
@@ -272,96 +196,89 @@ struct SettingsView: View {
                                 Text("\(count) \(tr("bg_tabs_unit"))").tag(count)
                             }
                         } label: {
-                            HStack(spacing: 12) {
-                                NVSettingsIcon(symbol: "square.stack.3d.up.fill", color: .indigo)
-                                Text(tr("bg_max_tabs"))
-                            }
+                            rowLabel(tr("bg_max_tabs"), icon: "square.stack")
                         }
                     }
-                } header: {
-                    Text(tr("bg_section"))
+
+                    Picker(selection: $appState.settings.tabSleepTimeoutMinutes) {
+                        Text(tr("tab_sleep_off")).tag(0)
+                        Text(tr("tab_sleep_5")).tag(5)
+                        Text(tr("tab_sleep_15")).tag(15)
+                        Text(tr("tab_sleep_30")).tag(30)
+                        Text(tr("tab_sleep_60")).tag(60)
+                    } label: {
+                        rowLabel(tr("tab_sleep"), icon: "moon.zzz")
+                    }
                 }
 
-                // Privacy & Security (Working Quad9 + AdGuard RFC 8484 DoH!)
+                // Privacy & Security
                 Section(tr("privacy_security")) {
+                    Button {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                            appState.activeSheet = .adBlock
+                        }
+                    } label: {
+                        HStack {
+                            rowLabel(tr("shield_ota_title"), icon: "shield.lefthalf.filled")
+                            Spacer()
+                            Text("v\(appState.adGuardUpdater.activeVersion)")
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
                     NavigationLink {
                         CacheDataManagerView()
                     } label: {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "internaldrive.fill", color: .cyan)
-                            Text(tr("cache_data_nav"))
-                        }
+                        rowLabel(tr("cache_data_nav"), icon: "internaldrive")
                     }
 
                     NavigationLink {
                         UserscriptManagerView(isEmbeddedInNavigation: true)
                     } label: {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "scroll.fill", color: .indigo)
-                            Text(tr("userscripts_nav"))
-                            Spacer()
-                            let activeCount = appState.userscripts.filter { $0.isEnabled }.count
-                            if activeCount > 0 {
-                                Text("\(activeCount)")
-                                    .font(.caption.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        rowLabel(tr("userscripts_nav"), icon: "scroll")
                     }
+
                     Toggle(isOn: $appState.settings.redirectPromptEnabled) {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "arrow.uturn.right.circle.fill", color: .orange)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(tr("redirect_prompt_toggle"))
-                                Text(tr("redirect_prompt_desc"))
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        rowLabel(tr("redirect_prompt_toggle"), icon: "arrow.uturn.right")
                     }
 
                     Toggle(isOn: $appState.settings.lockPrivateTabsWithFaceID) {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "faceid", color: .green)
-                            Text(tr("faceid_private"))
-                        }
+                        rowLabel(tr("faceid_private"), icon: "faceid")
                     }
 
                     Toggle(isOn: $appState.settings.autoClearOnExit) {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "flame.fill", color: .orange)
-                            Text(tr("autoclear_exit"))
-                        }
+                        rowLabel(tr("autoclear_exit"), icon: "flame")
                     }
 
                     Picker(selection: $appState.settings.dohProvider) {
-                        ForEach(DoHProvider.allCases) { p in
-                            Text(p.rawValue).tag(p)
+                        ForEach(DoHProvider.allCases) { doh in
+                            Text(doh.rawValue).tag(doh)
                         }
                     } label: {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "network.badge.shield.half.filled", color: .blue)
-                            Text(tr("doh_label"))
-                        }
+                        rowLabel(tr("doh_label"), icon: "network")
                     }
 
-                    Button {
-                        Task {
-                            isTestingDoH = true
-                            let ips = await appState.privacy.resolveDomainViaDoH(domain: "apple.com", provider: appState.settings.dohProvider)
-                            isTestingDoH = false
-                            dohTestResult = ips.isEmpty ? "No response" : "apple.com → \(ips.first!)"
-                        }
-                    } label: {
-                        HStack {
-                            Text(tr("test_doh"))
-                            Spacer()
-                            if isTestingDoH {
-                                ProgressView()
-                            } else if !dohTestResult.isEmpty {
-                                Text(dohTestResult)
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(.secondary)
+                    if appState.settings.dohProvider != .system {
+                        Button {
+                            Task { await testDoH() }
+                        } label: {
+                            HStack {
+                                rowLabel(tr("test_doh"), icon: "checkmark.shield")
+                                Spacer()
+                                if isTestingDoH {
+                                    ProgressView().controlSize(.small)
+                                } else if !dohTestResult.isEmpty {
+                                    Text(dohTestResult)
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(dohTestResult.hasPrefix("OK") ? Color.green : Color.red)
+                                }
                             }
                         }
                     }
@@ -371,64 +288,64 @@ struct SettingsView: View {
                             await appState.privacy.clearAllWebsiteData()
                             appState.history.removeAll()
                             appState.saveState()
-                            appState.showToast("All browsing data cleared")
+                            appState.showToast(tr("cache_cleared_toast"))
                         }
                     } label: {
                         HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "trash.fill", color: .red)
+                            NVRowIcon(symbol: "trash", tint: .red)
                             Text(tr("clear_all_data"))
                         }
                     }
                 }
 
-                // Backup & Portable Config
+                // Backup
                 Section(tr("backup_section")) {
                     Button {
-                        if let json = appState.exportPortableConfigJSON(),
-                           let data = json.data(using: .utf8) {
-                            _ = appState.downloads.saveExportedData(data, filename: "nvirya_config_backup.json", mime: "application/json")
-                            appState.copyToClipboard(json, sourceHost: "nvirya")
-                            appState.showToast("Config exported to Downloads & copied")
+                        if let json = appState.exportPortableConfigJSON() {
+                            appState.copyToClipboard(json, sourceHost: "nvirya-config")
+                            appState.showToast("JSON copied")
                         }
                     } label: {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "square.and.arrow.up", color: .blue)
-                            Text(tr("export_config"))
-                        }
+                        rowLabel(tr("export_config"), icon: "square.and.arrow.up")
+                            .foregroundStyle(.primary)
                     }
 
                     Button {
                         showImportConfigAlert = true
                     } label: {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "square.and.arrow.down", color: .teal)
-                            Text(tr("restore_config"))
-                        }
+                        rowLabel(tr("restore_config"), icon: "square.and.arrow.down")
+                            .foregroundStyle(.primary)
                     }
                 }
 
-                // About Section (No Bundle ID, includes Privacy Notice & Terms of Use)
+                // About
                 Section(tr("about")) {
-                    LabeledContent(tr("developer"), value: "Saiky988 (Tuấn Khang)")
-                    Link(destination: URL(string: "mailto:support@nvirya.com")!) {
-                        LabeledContent(tr("support"), value: "support@nvirya.com")
+                    HStack {
+                        Text(tr("version"))
+                        Spacer()
+                        Text(appVersionDisplay)
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
-                    LabeledContent(tr("version"), value: appVersionDisplay)
-                    NavigationLink {
-                        PrivacyNoticeDocumentView()
-                    } label: {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "hand.raised.fill", color: .blue)
-                            Text(tr("privacy_notice"))
+
+                    Button {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                            appState.activeSheet = .privacyNotice
                         }
+                    } label: {
+                        rowLabel(tr("privacy_notice"), icon: "hand.raised")
+                            .foregroundStyle(.primary)
                     }
-                    NavigationLink {
-                        TermsOfUseDocumentView()
-                    } label: {
-                        HStack(spacing: 12) {
-                            NVSettingsIcon(symbol: "doc.text.fill", color: .gray)
-                            Text(tr("terms_of_use"))
+
+                    Button {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                            appState.activeSheet = .termsOfUse
                         }
+                    } label: {
+                        rowLabel(tr("terms_of_use"), icon: "doc.text")
+                            .foregroundStyle(.primary)
                     }
                 }
             }
@@ -437,30 +354,27 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(tr("done")) {
-                        appState.saveState()
-                        dismiss()
-                    }
-                    .fontWeight(.semibold)
+                    Button(tr("done")) { dismiss() }
+                        .fontWeight(.semibold)
                 }
-            }
-            .onChange(of: appState.settings) { _, newVal in
-                HapticsManager.shared.isEnabled = newVal.hapticsEnabled
-                appState.saveState()
             }
             .onChange(of: selectedPhotoItem) { _, newItem in
+                guard let newItem else { return }
                 Task {
-                    if let data = try? await newItem?.loadTransferable(type: Data.self),
-                       let uiImg = UIImage(data: data) {
-                        appState.saveHomeBackground(uiImg)
-                        appState.showToast("Start Page background updated")
+                    if let data = try? await newItem.loadTransferable(type: Data.self),
+                       let img = UIImage(data: data) {
+                        appState.saveHomeBackground(img)
                     }
                 }
+            }
+            .onChange(of: appState.settings) { _, updated in
+                HapticsManager.shared.isEnabled = updated.hapticsEnabled
+                appState.saveState()
             }
             .alert(tr("pc_restart_title"), isPresented: $showPCRestartAlert) {
                 Button(tr("pc_restart_now")) {
                     dismiss()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
                         appState.restartInterfaceForPCMode()
                     }
                 }
@@ -468,16 +382,32 @@ struct SettingsView: View {
             } message: {
                 Text(tr("pc_restart_msg"))
             }
-            .alert("Restore Portable Config", isPresented: $showImportConfigAlert) {
-                TextField("Paste exported JSON", text: $importConfigJSON)
+            .alert(tr("restore_config"), isPresented: $showImportConfigAlert) {
+                TextField("JSON", text: $importConfigJSON)
                 Button("Restore") {
                     let ok = appState.importPortableConfigJSON(importConfigJSON)
-                    appState.showToast(ok ? "Configuration restored" : "Invalid JSON config")
+                    appState.showToast(ok ? "Restored" : "Invalid JSON")
                     importConfigJSON = ""
                 }
                 Button(tr("cancel"), role: .cancel) {}
             }
         }
+    }
+
+    private func rowLabel(_ title: String, icon: String) -> some View {
+        HStack(spacing: 12) {
+            NVRowIcon(symbol: icon, tint: .secondary)
+            Text(title)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+        }
+    }
+
+    private func testDoH() async {
+        isTestingDoH = true
+        defer { isTestingDoH = false }
+        let ips = await appState.privacy.resolveDomainViaDoH(domain: "example.com", provider: appState.settings.dohProvider)
+        dohTestResult = ips.isEmpty ? "Failed" : "OK (\(ips.first ?? ""))"
     }
 }
 
@@ -486,7 +416,7 @@ struct ToolbarCustomizerView: View {
 
     var body: some View {
         List {
-            Section("Active Buttons (Drag to Reorder)") {
+            Section("Active Buttons") {
                 ForEach(appState.settings.toolbarItems) { item in
                     Label(item.rawValue, systemImage: item.systemImage)
                 }
@@ -501,37 +431,31 @@ struct ToolbarCustomizerView: View {
                 }
             }
 
-            Section("Available Buttons") {
+            Section("Available") {
                 ForEach(ToolbarActionItem.allCases.filter { !appState.settings.toolbarItems.contains($0) }) { item in
                     Button {
                         guard appState.settings.toolbarItems.count < 6 else { return }
                         appState.settings.toolbarItems.append(item)
                         appState.saveState()
                     } label: {
-                        Label("Add \(item.rawValue)", systemImage: item.systemImage)
+                        Label(item.rawValue, systemImage: item.systemImage)
                     }
                 }
             }
         }
-        .navigationTitle("Toolbar Layout")
+        .navigationTitle("Toolbar")
         .toolbar { EditButton() }
     }
 }
 
-
-// MARK: - Telegram-Style Cache & Website Data Manager (Interactive Donut Chart)
+// MARK: - Storage & Website Data Manager
 
 struct CacheDataManagerView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var webManager: WebViewManager
 
     private enum StorageCategory: String, CaseIterable, Identifiable {
-        case webCache
-        case appCache
-        case siteData
-        case cookies
-        case history
-
+        case webCache, appCache, siteData, cookies, history
         var id: String { rawValue }
 
         var color: Color {
@@ -543,26 +467,16 @@ struct CacheDataManagerView: View {
             case .history: return .teal
             }
         }
-
-        var icon: String {
-            switch self {
-            case .webCache: return "globe"
-            case .appCache: return "photo.stack.fill"
-            case .siteData: return "cylinder.split.1x2.fill"
-            case .cookies: return "key.fill"
-            case .history: return "clock.fill"
-            }
-        }
     }
 
     @State private var breakdown = PrivacyManager.StorageBreakdown()
     @State private var records: [PrivacyManager.WebsiteDataRecordItem] = []
-    @State private var isLoading: Bool = true
-    @State private var searchText: String = ""
-    @State private var showConfirmClearAll: Bool = false
+    @State private var isLoading = true
+    @State private var searchText = ""
+    @State private var showConfirmClearAll = false
     @State private var selectedCategories: Set<StorageCategory> = [.webCache, .appCache]
     @State private var highlightedCategory: StorageCategory? = nil
-    @State private var chartAnimated: Bool = false
+    @State private var chartAnimated = false
 
     private var lang: AppLanguage { appState.settings.language }
     private func tr(_ key: String) -> String { L10n.t(key, lang: lang) }
@@ -594,8 +508,7 @@ struct CacheDataManagerView: View {
     }
 
     private var totalChartBytes: Int64 {
-        let sum = StorageCategory.allCases.reduce(Int64(0)) { $0 + bytes(for: $1) } + breakdown.downloadsBytes
-        return max(1, sum)
+        max(1, StorageCategory.allCases.reduce(Int64(0)) { $0 + bytes(for: $1) } + breakdown.downloadsBytes)
     }
 
     private var selectedClearBytes: Int64 {
@@ -620,8 +533,7 @@ struct CacheDataManagerView: View {
         let nonZero = entries.filter { $0.val > 0 }
         guard !nonZero.isEmpty else { return [] }
         let rawTotal = CGFloat(nonZero.reduce(Int64(0)) { $0 + $1.val })
-        let minVisualFrac: CGFloat = 0.012
-        let rawFracs = nonZero.map { max(minVisualFrac, CGFloat($0.val) / rawTotal) }
+        let rawFracs = nonZero.map { max(0.012, CGFloat($0.val) / rawTotal) }
         let normSum = rawFracs.reduce(0, +)
         let gap: CGFloat = nonZero.count > 1 ? 0.005 : 0
 
@@ -641,134 +553,92 @@ struct CacheDataManagerView: View {
 
     var body: some View {
         List {
-            // Telegram-Style Interactive Donut Chart Header
             Section {
                 VStack(spacing: 16) {
                     ZStack {
-                        // Subtle track ring
                         Circle()
-                            .stroke(Color.secondary.opacity(0.12), lineWidth: 20)
-                            .frame(width: 184, height: 184)
+                            .stroke(Color.secondary.opacity(0.12), lineWidth: 18)
+                            .frame(width: 176, height: 176)
 
-                        // Precision geometric slices (lineCap: .butt prevents small-slice bulbous overlap!)
                         ForEach(donutSlices) { slice in
-                            let isSelectedSlice = (highlightedCategory == slice.category && highlightedCategory != nil)
-                            let isHighlighted = (highlightedCategory == nil) || (highlightedCategory == slice.category)
+                            let isSelected = (highlightedCategory == slice.category && highlightedCategory != nil)
+                            let isActive = (highlightedCategory == nil) || (highlightedCategory == slice.category)
                             Circle()
                                 .trim(from: slice.start, to: chartAnimated ? slice.end : slice.start)
-                                .stroke(
-                                    slice.color,
-                                    style: StrokeStyle(
-                                        lineWidth: isSelectedSlice ? 25 : 20,
-                                        lineCap: .butt
-                                    )
-                                )
+                                .stroke(slice.color, style: StrokeStyle(lineWidth: isSelected ? 22 : 18, lineCap: .butt))
                                 .rotationEffect(.degrees(-90))
-                                .frame(width: 184, height: 184)
-                                .opacity(isHighlighted ? 1.0 : 0.26)
-                                .animation(.spring(response: 0.55, dampingFraction: 0.84), value: chartAnimated)
-                                .animation(NVSpring.snappy, value: highlightedCategory)
+                                .frame(width: 176, height: 176)
+                                .opacity(isActive ? 1.0 : 0.25)
+                                .animation(.spring(response: 0.5, dampingFraction: 0.85), value: chartAnimated)
                         }
 
-                        // Center Total Readout
-                        VStack(spacing: 3) {
+                        VStack(spacing: 2) {
                             if let hl = highlightedCategory {
                                 Text(PrivacyManager.StorageBreakdown.format(bytes(for: hl)))
-                                    .font(.system(size: 24, weight: .bold, design: .rounded).monospacedDigit())
+                                    .font(.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit())
                                     .foregroundStyle(hl.color)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.7)
                                 Text(label(for: hl))
-                                    .font(.caption2.weight(.medium))
+                                    .font(.caption2)
                                     .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .frame(maxWidth: 112)
                             } else {
                                 Text(breakdown.formattedTotal)
-                                    .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.7)
+                                    .font(.system(size: 24, weight: .semibold, design: .rounded).monospacedDigit())
                                 Text(tr("storage_used"))
-                                    .font(.caption.weight(.medium))
+                                    .font(.caption)
                                     .foregroundStyle(.secondary)
-                                Text("\(breakdown.websiteCount) \(tr("cache_sites_count").lowercased())")
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
                             }
                         }
-                        .onTapGesture {
-                            withAnimation(NVSpring.snappy) { highlightedCategory = nil }
-                        }
+                        .onTapGesture { withAnimation(NVSpring.snappy) { highlightedCategory = nil } }
                     }
-                    .padding(.top, 8)
+                    .padding(.top, 6)
 
-                    // Telegram-Style Primary Clear Selected Button
                     Button {
                         Task { await clearSelectedCategories() }
                     } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "sparkles")
-                                .font(.subheadline.weight(.semibold))
-                            Text("\(tr("storage_clear_selected")) (\(PrivacyManager.StorageBreakdown.format(selectedClearBytes)))")
-                                .font(.subheadline.weight(.semibold))
-                        }
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 13)
-                        .background(
-                            selectedCategories.isEmpty ? Color.secondary.opacity(0.35) : appState.settings.accent.color,
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        )
+                        Text("\(tr("storage_clear_selected")) (\(PrivacyManager.StorageBreakdown.format(selectedClearBytes)))")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(
+                                selectedCategories.isEmpty ? Color.secondary.opacity(0.35) : appState.settings.accent.color,
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
                     }
                     .buttonStyle(NVSpringButtonStyle(scale: 0.98))
                     .disabled(selectedCategories.isEmpty)
-                    .padding(.horizontal, 4)
                 }
-                .padding(.vertical, 6)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
             }
 
-            // Color-Coded Selectable Categories (Telegram Legend + Checkboxes)
             Section {
                 ForEach(StorageCategory.allCases) { cat in
-                    let isChecked = selectedCategories.contains(cat)
-                    let catBytes = bytes(for: cat)
-                    let pct = Int((Double(catBytes) / Double(totalChartBytes) * 100).rounded())
+                    let checked = selectedCategories.contains(cat)
+                    let val = bytes(for: cat)
+                    let pct = Int((Double(val) / Double(totalChartBytes) * 100).rounded())
 
                     Button {
                         withAnimation(NVSpring.snappy) {
-                            if isChecked {
-                                selectedCategories.remove(cat)
-                            } else {
-                                selectedCategories.insert(cat)
-                            }
+                            if checked { selectedCategories.remove(cat) } else { selectedCategories.insert(cat) }
                             highlightedCategory = cat
                         }
                         HapticsManager.shared.select()
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 22, weight: .semibold))
-                                .foregroundStyle(isChecked ? cat.color : cat.color.opacity(0.55))
+                            Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 20))
+                                .foregroundStyle(checked ? cat.color : Color.secondary.opacity(0.45))
 
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(label(for: cat))
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                if cat == .webCache {
-                                    Text(tr("cache_clear_only_desc"))
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                            }
+                            Text(label(for: cat))
+                                .font(.subheadline)
+                                .foregroundStyle(.primary)
 
                             Spacer()
 
                             VStack(alignment: .trailing, spacing: 1) {
-                                Text(PrivacyManager.StorageBreakdown.format(catBytes))
-                                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                                Text(PrivacyManager.StorageBreakdown.format(val))
+                                    .font(.subheadline.monospacedDigit())
                                     .foregroundStyle(.primary)
                                 Text("\(pct)%")
                                     .font(.caption2.monospacedDigit())
@@ -780,16 +650,12 @@ struct CacheDataManagerView: View {
                     .buttonStyle(.plain)
                 }
 
-                // Downloads Readout Row (not auto-wiped to protect user files)
-                HStack(spacing: 12) {
-                    Image(systemName: "arrow.down.circle.fill")
-                        .font(.system(size: 22))
-                        .foregroundStyle(.green)
-                    Text(tr("cache_downloads_size"))
-                        .font(.subheadline.weight(.medium))
+                HStack {
+                    NVRowIcon(symbol: "arrow.down.circle", tint: .secondary)
+                    Text(tr("cache_downloads_size")).font(.subheadline)
                     Spacer()
                     Text(PrivacyManager.StorageBreakdown.format(breakdown.downloadsBytes))
-                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
 
@@ -797,48 +663,26 @@ struct CacheDataManagerView: View {
                     showConfirmClearAll = true
                 } label: {
                     HStack(spacing: 12) {
-                        NVSettingsIcon(symbol: "trash.fill", color: .red)
+                        NVRowIcon(symbol: "trash", tint: .red)
                         Text(tr("clear_all_data"))
                     }
                 }
             }
 
-            // Per-Website Data Records
             Section(tr("cache_websites_section")) {
                 if isLoading {
-                    HStack {
-                        Spacer()
-                        ProgressView()
-                        Spacer()
-                    }
-                    .padding(.vertical, 12)
+                    HStack { Spacer(); ProgressView(); Spacer() }
                 } else if filteredRecords.isEmpty {
-                    Text(tr("cache_no_sites"))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    Text(tr("cache_no_sites")).font(.subheadline).foregroundStyle(.secondary)
                 } else {
                     ForEach(filteredRecords) { item in
                         HStack(spacing: 10) {
-                            WebsiteFaviconView(
-                                urlString: "https://\(item.displayName)",
-                                fallbackSymbol: "globe",
-                                size: 22,
-                                tint: appState.settings.accent.color
-                            )
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(item.displayName)
-                                    .font(.subheadline.weight(.medium))
-                                    .lineLimit(1)
-                                HStack(spacing: 4) {
-                                    ForEach(item.dataTypeLabels, id: \.self) { badge in
-                                        Text(badge)
-                                            .font(.system(size: 10, weight: .semibold))
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(Color.secondary.opacity(0.14), in: Capsule())
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
+                            WebsiteFaviconView(urlString: "https://\(item.displayName)", size: 20, tint: .secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.displayName).font(.subheadline).lineLimit(1)
+                                Text(item.dataTypeLabels.joined(separator: " · "))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
                             }
                             Spacer()
                         }
@@ -860,12 +704,8 @@ struct CacheDataManagerView: View {
         .navigationTitle(tr("cache_data_title"))
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: tr("cache_search_sites"))
-        .refreshable {
-            await reloadStats()
-        }
-        .task {
-            await reloadStats()
-        }
+        .refreshable { await reloadStats() }
+        .task { await reloadStats() }
         .alert(tr("clear_all_data"), isPresented: $showConfirmClearAll) {
             Button(tr("cancel"), role: .cancel) {}
             Button(tr("clear"), role: .destructive) {
@@ -874,7 +714,7 @@ struct CacheDataManagerView: View {
                     appState.history.removeAll()
                     webManager.thumbnails.removeAll()
                     appState.saveState()
-                    appState.showToast(tr("clear_all_data"))
+                    appState.showToast(tr("cache_cleared_toast"))
                     await reloadStats()
                 }
             }
@@ -882,19 +722,13 @@ struct CacheDataManagerView: View {
     }
 
     private func clearSelectedCategories() async {
-        if selectedCategories.contains(.webCache) {
-            await appState.privacy.clearCacheOnly()
-        }
+        if selectedCategories.contains(.webCache) { await appState.privacy.clearCacheOnly() }
         if selectedCategories.contains(.appCache) {
             await appState.privacy.clearAppCacheOnly()
             webManager.thumbnails.removeAll()
         }
-        if selectedCategories.contains(.cookies) {
-            await appState.privacy.clearCookiesOnly()
-        }
-        if selectedCategories.contains(.siteData) {
-            await appState.privacy.clearSiteStorageOnly()
-        }
+        if selectedCategories.contains(.cookies) { await appState.privacy.clearCookiesOnly() }
+        if selectedCategories.contains(.siteData) { await appState.privacy.clearSiteStorageOnly() }
         if selectedCategories.contains(.history) {
             appState.history.removeAll()
             appState.saveState()
@@ -912,7 +746,7 @@ struct CacheDataManagerView: View {
         breakdown = await b
         records = await r
         isLoading = false
-        withAnimation(.spring(response: 0.6, dampingFraction: 0.82)) {
+        withAnimation(.spring(response: 0.55, dampingFraction: 0.84)) {
             chartAnimated = true
         }
     }

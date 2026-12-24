@@ -10,6 +10,14 @@ enum ThemePreference: String, Codable, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    func localizedName(_ lang: AppLanguage) -> String {
+        switch self {
+        case .system: return L10n.t("theme_system", lang: lang)
+        case .light: return L10n.t("theme_light", lang: lang)
+        case .dark: return L10n.t("theme_dark", lang: lang)
+        }
+    }
+
     var colorScheme: ColorScheme? {
         switch self {
         case .system: return nil
@@ -45,6 +53,13 @@ enum ToolbarPosition: String, Codable, CaseIterable, Identifiable {
     case bottom = "Bottom"
     case top = "Top"
     var id: String { rawValue }
+
+    func localizedName(_ lang: AppLanguage) -> String {
+        switch self {
+        case .bottom: return L10n.t("pos_bottom", lang: lang)
+        case .top: return L10n.t("pos_top", lang: lang)
+        }
+    }
 }
 
 enum ToolbarActionItem: String, Codable, CaseIterable, Identifiable {
@@ -526,6 +541,7 @@ struct BrowserSettings: Codable, Equatable {
     var autoNewTabIntervalMinutes: Int = 30
     var backgroundKeepAliveEnabled: Bool = true
     var maxBackgroundActiveTabs: Int = 3
+    var tabSleepTimeoutMinutes: Int = 15
 
     init() {}
 
@@ -573,6 +589,7 @@ struct BrowserSettings: Codable, Equatable {
         autoNewTabIntervalMinutes = try c.decodeIfPresent(Int.self, forKey: .autoNewTabIntervalMinutes) ?? 30
         backgroundKeepAliveEnabled = try c.decodeIfPresent(Bool.self, forKey: .backgroundKeepAliveEnabled) ?? true
         maxBackgroundActiveTabs = try c.decodeIfPresent(Int.self, forKey: .maxBackgroundActiveTabs) ?? 3
+        tabSleepTimeoutMinutes = try c.decodeIfPresent(Int.self, forKey: .tabSleepTimeoutMinutes) ?? 15
     }
 }
 

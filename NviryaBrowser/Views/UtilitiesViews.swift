@@ -592,6 +592,31 @@ struct MediaControlPanelView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section(L10n.t("sleep_timer", lang: appState.settings.language)) {
+                    let lang = appState.settings.language
+                    HStack(spacing: 8) {
+                        ForEach([0, 15, 30, 60], id: \.self) { mins in
+                            Button {
+                                webManager.setSleepTimer(minutes: mins)
+                                HapticsManager.shared.select()
+                            } label: {
+                                Text(mins == 0 ? L10n.t("sleep_timer_off", lang: lang) : "\(mins) \(L10n.t("sleep_timer_min", lang: lang))")
+                                    .font(.caption.weight(.medium))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .background(Color.secondary.opacity(0.12), in: Capsule())
+                                    .foregroundStyle(.primary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    if let ends = webManager.sleepTimerEndsAt {
+                        Text(ends.formatted(date: .omitted, time: .shortened))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 Section("Detected Videos & Audio (\(webManager.detectedMedia.count))") {
                     if webManager.detectedMedia.isEmpty {
                         Text("No active <video> or <audio> elements detected on this page.")

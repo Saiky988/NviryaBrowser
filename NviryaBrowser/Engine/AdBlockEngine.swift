@@ -1,8 +1,9 @@
 import Foundation
 import WebKit
 
-/// Dual-layer AdBlock & Anti-Tracking engine combining WebKit's native WKContentRuleList
-/// with Nvirya AdGuard Lite JS cosmetic filtering, tracking parameter cleanup, and Safe Browsing.
+/// Multi-list WebKit content rule engine (`WKContentRuleList`) paired with Nvirya AdGuard Lite JS.
+/// Removes the legacy 1,500-rule truncation, persists remote filter lists to disk with ETag support,
+/// and supports `@@` exception rules and common ABP modifiers (`$third-party`, `$script`, `$image`).
 @MainActor
 final class AdBlockEngine: ObservableObject {
     @Published var blockedNetworkCount: Int = 0
@@ -15,10 +16,29 @@ final class AdBlockEngine: ObservableObject {
         blockedNetworkCount + hiddenCosmeticCount + blockedPopupCount
     }
 
+    @Published var filterLists: [CustomFilterList] = CustomFilterList.defaults
+    @Published var customRules: [String] = []
+    @Published var filteringLog: [FilteringLogEntry] = []
+    @Published var isCompiling: Bool = false
+    @Published var lastCompiledRuleCount: Int = 0
+
+    private(set) var compiledRuleLists: [WKContentRuleList] = []
+    var compiledRuleList: WKContentRuleList? { compiledRuleLists.first }
+
     private let statsKey = "com.nvirya.browser.adblock.stats.v1"
+    private let listsMetaKey = "com.nvirya.browser.adblock.lists.v2"
+    private let maxLogEntries = 200
+    private let maxRulesPerList = 35_000
+
+    private var listsDir: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        return base.appendingPathComponent("NviryaAdBlock/lists", isDirectory: true)
+    }
 
     init() {
+        try? FileManager.default.createDirectory(at: listsDir, withIntermediateDirectories: true)
         loadStats()
+        loadFilterListsFromDisk()
     }
 
     private func loadStats() {
@@ -39,6 +59,36 @@ final class AdBlockEngine: ObservableObject {
         d.set(blockedPopupCount, forKey: statsKey + ".pop")
     }
 
+    private func saveFilterListsMeta() {
+        let slim = filterLists.map { list -> CustomFilterList in
+            var copy = list
+            copy.rawRules = ""
+            return copy
+        }
+        if let data = try? JSONEncoder().encode(slim) {
+            UserDefaults.standard.set(data, forKey: listsMetaKey)
+        }
+    }
+
+    private func loadFilterListsFromDisk() {
+        if let data = UserDefaults.standard.data(forKey: listsMetaKey),
+           let saved = try? JSONDecoder().decode([CustomFilterList].self, from: data),
+           !saved.isEmpty {
+            filterLists = saved
+        }
+        for i in filterLists.indices {
+            let fileURL = cachedFileURL(for: filterLists[i])
+            if let text = try? String(contentsOf: fileURL, encoding: .utf8) {
+                filterLists[i].rawRules = text
+            }
+        }
+    }
+
+    private func cachedFileURL(for list: CustomFilterList) -> URL {
+        let safe = list.id.uuidString
+        return listsDir.appendingPathComponent("\(safe).txt")
+    }
+
     func resetStats() {
         blockedNetworkCount = 0
         blockedTrackerCount = 0
@@ -48,15 +98,6 @@ final class AdBlockEngine: ObservableObject {
         filteringLog.removeAll()
         persistStats()
     }
-    @Published var filterLists: [CustomFilterList] = CustomFilterList.defaults
-    @Published var customRules: [String] = []
-    @Published var filteringLog: [FilteringLogEntry] = []
-    @Published var isCompiling: Bool = false
-    @Published var lastCompiledRuleCount: Int = 0
-
-    private(set) var compiledRuleList: WKContentRuleList?
-    private let ruleListIdentifier = "com.nvirya.browser.adblock.rules"
-    private let maxLogEntries = 200
 
     static let trackingParameters: Set<String> = [
         "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
@@ -94,16 +135,18 @@ final class AdBlockEngine: ObservableObject {
         "profitableratecpm.com", "highperformanceformat.com", "topcreativeformat.com"
     ]
 
-    // MARK: - Compile WKContentRuleList
+    // MARK: - Compile Multiple WKContentRuleLists
 
     func compileRules(disabledDomains: [String] = [], blockThirdPartyCookies: Bool = true) async {
         isCompiling = true
         defer { isCompiling = false }
 
-        var rules: [[String: Any]] = []
         let unlessDomains = disabledDomains.map { "*\($0)" }
+        var newLists: [WKContentRuleList] = []
+        var totalRules = 0
 
-        // 1. Built-in Ad & Tracker Network Rules
+        // 1. Core Built-in + Cookie Blocking
+        var coreRules: [[String: Any]] = []
         if filterLists.first(where: { $0.urlString == "builtin://nvirya-core" })?.isEnabled ?? true {
             for domain in Self.builtInBlockedDomains {
                 let escaped = domain.replacingOccurrences(of: ".", with: "\\.")
@@ -111,73 +154,99 @@ final class AdBlockEngine: ObservableObject {
                     "url-filter": "^https?://([a-z0-9-]+\\.)*\(escaped)/",
                     "load-type": ["third-party"]
                 ]
-                if !unlessDomains.isEmpty {
-                    trigger["unless-domain"] = unlessDomains
-                }
-                rules.append([
-                    "trigger": trigger,
-                    "action": ["type": "block"]
-                ])
+                if !unlessDomains.isEmpty { trigger["unless-domain"] = unlessDomains }
+                coreRules.append(["trigger": trigger, "action": ["type": "block"]])
             }
         }
-
-        // 2. Third-party Cookie Blocking (#35)
         if blockThirdPartyCookies {
-            var trigger: [String: Any] = [
-                "url-filter": ".*",
-                "load-type": ["third-party"]
-            ]
-            if !unlessDomains.isEmpty {
-                trigger["unless-domain"] = unlessDomains
+            var trigger: [String: Any] = ["url-filter": ".*", "load-type": ["third-party"]]
+            if !unlessDomains.isEmpty { trigger["unless-domain"] = unlessDomains }
+            coreRules.append(["trigger": trigger, "action": ["type": "block-cookies"]])
+        }
+        if let compiled = await compileJSONRules(coreRules, identifier: "com.nvirya.browser.rules.core") {
+            newLists.append(compiled)
+            totalRules += coreRules.count
+        }
+
+        // 2. Remote Filter Lists (each list compiled separately for fast updates)
+        for list in filterLists where list.isEnabled && list.urlString.hasPrefix("https://") && !list.rawRules.isEmpty {
+            let lines = list.rawRules.components(separatedBy: .newlines)
+            var rules: [[String: Any]] = []
+            rules.reserveCapacity(min(lines.count, maxRulesPerList))
+            for line in lines {
+                if rules.count >= maxRulesPerList { break }
+                if let converted = convertFilterLineToWebKitRule(line, unlessDomains: unlessDomains) {
+                    rules.append(converted)
+                }
             }
-            rules.append([
-                "trigger": trigger,
-                "action": ["type": "block-cookies"]
-            ])
-        }
-
-        // 3. Imported EasyList / EasyPrivacy & Custom Rules (#23, #24)
-        var allRawLines: [String] = customRules
-        for list in filterLists where list.isEnabled && !list.rawRules.isEmpty {
-            allRawLines.append(contentsOf: list.rawRules.components(separatedBy: .newlines))
-        }
-
-        for line in allRawLines.prefix(1500) {
-            if let converted = convertFilterLineToWebKitRule(line, unlessDomains: unlessDomains) {
-                rules.append(converted)
+            if !rules.isEmpty,
+               let compiled = await compileJSONRules(rules, identifier: "com.nvirya.browser.rules.\(list.id.uuidString)") {
+                newLists.append(compiled)
+                totalRules += rules.count
             }
         }
 
-        guard let jsonData = try? JSONSerialization.data(withJSONObject: rules),
+        // 3. User Custom Rules
+        if !customRules.isEmpty {
+            let rules = customRules.compactMap { convertFilterLineToWebKitRule($0, unlessDomains: unlessDomains) }
+            if !rules.isEmpty,
+               let compiled = await compileJSONRules(rules, identifier: "com.nvirya.browser.rules.custom") {
+                newLists.append(compiled)
+                totalRules += rules.count
+            }
+        }
+
+        compiledRuleLists = newLists
+        lastCompiledRuleCount = totalRules
+    }
+
+    private func compileJSONRules(_ rules: [[String: Any]], identifier: String) async -> WKContentRuleList? {
+        guard !rules.isEmpty,
+              let jsonData = try? JSONSerialization.data(withJSONObject: rules),
               let jsonString = String(data: jsonData, encoding: .utf8) else {
-            return
+            return nil
         }
-
-        lastCompiledRuleCount = rules.count
         do {
-            let compiled = try await WKContentRuleListStore.default().compileContentRuleList(
-                forIdentifier: ruleListIdentifier,
+            return try await WKContentRuleListStore.default().compileContentRuleList(
+                forIdentifier: identifier,
                 encodedContentRuleList: jsonString
             )
-            self.compiledRuleList = compiled
         } catch {
-            appendLog(host: "engine", target: "WKContentRuleList", action: .allowed, reason: "Compile fallback: \(error.localizedDescription)")
+            appendLog(host: "engine", target: identifier, action: .allowed, reason: "Compile skipped: \(error.localizedDescription)")
+            return nil
         }
     }
 
     private func convertFilterLineToWebKitRule(_ rawLine: String, unlessDomains: [String]) -> [String: Any]? {
         let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-        if line.isEmpty || line.hasPrefix("!") || line.hasPrefix("[") || line.hasPrefix("@@") {
+        if line.isEmpty || line.hasPrefix("!") || line.hasPrefix("[") {
             return nil
         }
+
+        // Exception rule: @@||example.com^
+        if line.hasPrefix("@@||") {
+            let body = line.dropFirst(4)
+            let cleaned = body.components(separatedBy: "$").first?.replacingOccurrences(of: "^", with: "") ?? ""
+            guard !cleaned.isEmpty, cleaned.contains("."), !cleaned.contains("*") else { return nil }
+            let escaped = cleaned.replacingOccurrences(of: ".", with: "\\.")
+            return [
+                "trigger": ["url-filter": "^https?://([a-z0-9-]+\\.)*\(escaped)"],
+                "action": ["type": "ignore-previous-rules"]
+            ]
+        }
+
         // Cosmetic rule: example.com##.ad-banner or ##.ad-banner
         if let range = line.range(of: "##") {
             let domainPart = String(line[..<range.lowerBound])
             let selector = String(line[range.upperBound...]).trimmingCharacters(in: .whitespaces)
-            guard !selector.isEmpty, !selector.contains(":has(") else { return nil }
+            guard !selector.isEmpty,
+                  !selector.contains(":has("),
+                  !selector.contains(":-abp-"),
+                  !selector.contains(":xpath(") else { return nil }
             var trigger: [String: Any] = ["url-filter": ".*"]
             if !domainPart.isEmpty {
-                trigger["if-domain"] = domainPart.split(separator: ",").map { "*\($0)" }
+                let domains = domainPart.split(separator: ",").filter { !$0.hasPrefix("~") }.map { "*\($0)" }
+                if !domains.isEmpty { trigger["if-domain"] = domains }
             } else if !unlessDomains.isEmpty {
                 trigger["unless-domain"] = unlessDomains
             }
@@ -186,50 +255,72 @@ final class AdBlockEngine: ObservableObject {
                 "action": ["type": "css-display-none", "selector": selector]
             ]
         }
-        // Domain block rule: ||ads.example.com^
+
+        // Domain block rule: ||ads.example.com^$third-party,script
         if line.hasPrefix("||") {
-            let cleaned = line.dropFirst(2).replacingOccurrences(of: "^", with: "").components(separatedBy: "$").first ?? ""
-            guard !cleaned.isEmpty, cleaned.contains("."), !cleaned.contains("*") else { return nil }
-            let escaped = cleaned.replacingOccurrences(of: ".", with: "\\.")
+            let parts = line.dropFirst(2).split(separator: "$", maxSplits: 1).map(String.init)
+            let hostPart = parts[0].replacingOccurrences(of: "^", with: "")
+            guard !hostPart.isEmpty, hostPart.contains("."), !hostPart.contains("*") else { return nil }
+            let escaped = hostPart.replacingOccurrences(of: ".", with: "\\.")
             var trigger: [String: Any] = ["url-filter": "^https?://([a-z0-9-]+\\.)*\(escaped)"]
-            if !unlessDomains.isEmpty {
-                trigger["unless-domain"] = unlessDomains
+            if parts.count > 1 {
+                let opts = Set(parts[1].lowercased().split(separator: ",").map(String.init))
+                if opts.contains("third-party") { trigger["load-type"] = ["third-party"] }
+                var resTypes: [String] = []
+                if opts.contains("script") { resTypes.append("script") }
+                if opts.contains("image") { resTypes.append("image") }
+                if opts.contains("stylesheet") { resTypes.append("style-sheet") }
+                if opts.contains("subdocument") { resTypes.append("document") }
+                if opts.contains("xmlhttprequest") { resTypes.append("raw") }
+                if !resTypes.isEmpty { trigger["resource-type"] = resTypes }
             }
-            return [
-                "trigger": trigger,
-                "action": ["type": "block"]
-            ]
+            if !unlessDomains.isEmpty { trigger["unless-domain"] = unlessDomains }
+            return ["trigger": trigger, "action": ["type": "block"]]
         }
+
         return nil
     }
 
-    // MARK: - Blocklist Update Manager (#40)
+    // MARK: - Remote Filter List Updates (Persisted to Disk + ETag)
 
     func updateRemoteFilterLists() async {
+        try? FileManager.default.createDirectory(at: listsDir, withIntermediateDirectories: true)
         for idx in filterLists.indices {
             let urlStr = filterLists[idx].urlString
             guard urlStr.hasPrefix("https://"), let url = URL(string: urlStr) else { continue }
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+            let etagKey = "com.nvirya.browser.filter.etag.\(filterLists[idx].id.uuidString)"
+            if let etag = UserDefaults.standard.string(forKey: etagKey) {
+                req.setValue(etag, forHTTPHeaderField: "If-None-Match")
+            }
             do {
-                let (data, _) = try await URLSession.shared.data(from: url)
-                if let text = String(data: data, encoding: .utf8) {
-                    let lines = text.components(separatedBy: .newlines)
-                    let usable = lines.filter { l in
-                        let t = l.trimmingCharacters(in: .whitespaces)
-                        return t.hasPrefix("||") || t.contains("##")
-                    }
-                    let sample = usable.prefix(2500).joined(separator: "\n")
-                    filterLists[idx].rawRules = sample
-                    filterLists[idx].ruleCount = usable.count
-                    filterLists[idx].lastUpdated = Date()
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                guard let http = resp as? HTTPURLResponse else { continue }
+                if http.statusCode == 304 { continue }
+                guard (200..<300).contains(http.statusCode),
+                      let text = String(data: data, encoding: .utf8) else { continue }
+
+                let usable = text.components(separatedBy: .newlines).filter { l in
+                    let t = l.trimmingCharacters(in: .whitespaces)
+                    return t.hasPrefix("||") || t.hasPrefix("@@||") || t.contains("##")
+                }
+                let trimmed = usable.prefix(maxRulesPerList).joined(separator: "\n")
+                try trimmed.write(to: cachedFileURL(for: filterLists[idx]), atomically: true, encoding: .utf8)
+                filterLists[idx].rawRules = trimmed
+                filterLists[idx].ruleCount = min(usable.count, maxRulesPerList)
+                filterLists[idx].lastUpdated = Date()
+                if let etag = http.value(forHTTPHeaderField: "ETag") {
+                    UserDefaults.standard.set(etag, forKey: etagKey)
                 }
             } catch {
                 appendLog(host: url.host ?? "filter", target: filterLists[idx].name, action: .allowed, reason: "Update failed")
             }
         }
+        saveFilterListsMeta()
         await compileRules()
     }
 
-    // MARK: - Tracking Parameter Removal (#17, #37)
+    // MARK: - Tracking Parameter Removal
 
     func cleanURL(_ url: URL) -> (url: URL, removedCount: Int) {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -242,13 +333,14 @@ final class AdBlockEngine: ObservableObject {
         components.queryItems = filtered.isEmpty ? nil : filtered
         if let clean = components.url {
             cleanedTrackingURLCount += removed
-            appendLog(host: url.host ?? "", target: "Removed \(removed) tracking params", action: .cleaned, reason: "Tracking Parameter Removal")
+            persistStats()
+            appendLog(host: url.host ?? "", target: "Removed \(removed) param(s)", action: .cleaned, reason: "Tracking Cleaner")
             return (clean, removed)
         }
         return (url, 0)
     }
 
-    // MARK: - Safe Browsing Check (#71) & Network Request Heuristic
+    // MARK: - Safe Browsing & Navigation Heuristics
 
     func isSuspiciousURL(_ url: URL) -> String? {
         let full = url.absoluteString.lowercased()
@@ -295,7 +387,7 @@ final class AdBlockEngine: ObservableObject {
             blockedNetworkCount += 1
             blockedTrackerCount += 1
             persistStats()
-            appendLog(host: currentHost, target: host, action: .blocked, reason: "Built-in Ad/Tracker Rule")
+            appendLog(host: currentHost, target: host, action: .blocked, reason: "Core Network Rule")
             return true
         }
         let full = url.absoluteString.lowercased()
@@ -310,13 +402,13 @@ final class AdBlockEngine: ObservableObject {
            !isTrustedPortalHost(cur) {
             blockedPopupCount += 1
             persistStats()
-            appendLog(host: currentHost, target: host, action: .blocked, reason: "High-Risk Ad TLD (.\(tld))")
+            appendLog(host: currentHost, target: host, action: .blocked, reason: "High-Risk TLD (.\(tld))")
             return true
         }
         return false
     }
 
-    // MARK: - Logging (Bounded Ring Buffer)
+    // MARK: - Logging
 
     func appendLog(host: String, target: String, action: FilteringLogEntry.ActionKind, reason: String) {
         let entry = FilteringLogEntry(timestamp: Date(), host: host, target: target, action: action, reason: reason)
@@ -328,6 +420,7 @@ final class AdBlockEngine: ObservableObject {
 
     func recordCosmeticHide(host: String, count: Int) {
         hiddenCosmeticCount += count
+        persistStats()
         appendLog(host: host, target: "\(count) element(s)", action: .cosmetic, reason: "Cosmetic Filter")
     }
 
@@ -338,7 +431,7 @@ final class AdBlockEngine: ObservableObject {
         appendLog(host: host, target: target, action: .blocked, reason: reason)
     }
 
-    func recordPopupBlock(host: String, target: String, reason: String = "Pop-up / Redirect Guard") {
+    func recordPopupBlock(host: String, target: String, reason: String = "Popup Guard") {
         blockedPopupCount += 1
         persistStats()
         appendLog(host: host, target: target, action: .blocked, reason: reason)

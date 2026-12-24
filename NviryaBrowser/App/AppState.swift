@@ -172,6 +172,7 @@ final class AppState: ObservableObject {
 
     // Subsystems
     let adBlock = AdBlockEngine()
+    let adGuardUpdater = AdGuardScriptUpdater()
     let downloads = DownloadManager()
     let privacy = PrivacyManager()
 
@@ -190,6 +191,10 @@ final class AppState: ObservableObject {
         HapticsManager.shared.isEnabled = settings.hapticsEnabled
         loadHomeBackground()
         adBlock.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        adGuardUpdater.objectWillChange
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)

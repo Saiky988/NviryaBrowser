@@ -77,7 +77,7 @@ struct DownloadsView: View {
         let meta = fileVisualMeta(for: record.filename, mime: record.mimeType)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
-                NVSettingsIcon(symbol: meta.icon, color: meta.color)
+                NVRowIcon(symbol: meta.icon, tint: .secondary, size: 19, boxWidth: 28)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(record.filename)

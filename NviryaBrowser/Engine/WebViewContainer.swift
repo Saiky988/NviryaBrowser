@@ -22,8 +22,10 @@ final class WebViewManager: NSObject, ObservableObject {
 
     // Lazy Background Audio Session Tracking (never hijacks external audio until web media plays!)
     @Published var hasActiveWebMediaPlayback: Bool = false
+    @Published var sleepTimerEndsAt: Date? = nil
     private var playingMediaTabIDs: Set<UUID> = []
     private var audioSessionActivatedForMedia: Bool = false
+    private var sleepTimerTask: Task<Void, Never>? = nil
 
     // Active WebView Reactive State
     @Published var canGoBack: Bool = false
@@ -65,11 +67,14 @@ final class WebViewManager: NSObject, ObservableObject {
         return txt
     }()
 
-    private lazy var adGuardLiteSource: String = {
+    private var adGuardLiteSource: String {
+        if let appState {
+            return appState.adGuardUpdater.currentSource()
+        }
         guard let url = Bundle.main.url(forResource: "nvirya_adguard_lite", withExtension: "js"),
               let txt = try? String(contentsOf: url, encoding: .utf8) else { return "" }
         return txt
-    }()
+    }
 
     private static let gmStoreDefaultsKey = "com.nvirya.browser.adguard.gmstore.v1"
 
@@ -142,6 +147,16 @@ final class WebViewManager: NSObject, ObservableObject {
             window.GM_deleteValue = function(k) {
                 delete __memStore[k];
                 __postGM('gmStorageDel', { key: String(k) });
+            };
+
+            window.GM_registerMenuCommand = function(name, fn) {
+                return name;
+            };
+            window.GM = window.GM || {
+                registerMenuCommand: function(name, fn) { return Promise.resolve(name); },
+                getValue: function(k, d) { return Promise.resolve(window.GM_getValue(k, d)); },
+                setValue: function(k, v) { window.GM_setValue(k, v); return Promise.resolve(); },
+                deleteValue: function(k) { window.GM_deleteValue(k); return Promise.resolve(); }
             };
 
             window.__nviryaGMXhrResolve = function(id, ok, status, text, finalUrl) {
@@ -379,6 +394,58 @@ final class WebViewManager: NSObject, ObservableObject {
         }
     }
 
+    // MARK: - Media Sleep Timer & Tab Sleeping (Memory Saver)
+
+    func setSleepTimer(minutes: Int) {
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        guard minutes > 0 else {
+            sleepTimerEndsAt = nil
+            return
+        }
+        sleepTimerEndsAt = Date().addingTimeInterval(TimeInterval(minutes * 60))
+        sleepTimerTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(minutes * 60) * 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                self?.dispatchMediaCommand("pause")
+                self?.sleepTimerEndsAt = nil
+                self?.appState?.showToast(L10n.t("sleep_timer_off", lang: self?.appState?.settings.language ?? .system))
+            }
+        }
+    }
+
+    func sleepIdleWebViewsIfNeeded() {
+        guard let appState else { return }
+        let timeoutMins = appState.settings.tabSleepTimeoutMinutes
+        guard timeoutMins > 0 else { return }
+        let cutoff = Date().addingTimeInterval(-TimeInterval(timeoutMins * 60))
+        var protected: Set<UUID> = []
+        if let activeID = appState.activeTabID { protected.insert(activeID) }
+        if let secID = appState.secondaryTabID, appState.isSplitViewEnabled { protected.insert(secID) }
+        protected.formUnion(appState.floatingTabIDs)
+        protected.formUnion(playingMediaTabIDs)
+        for tab in appState.tabs where tab.isPinned { protected.insert(tab.id) }
+
+        let candidates = Array(webViews.keys).filter { id in
+            guard !protected.contains(id) else { return false }
+            guard let tab = appState.tabs.first(where: { $0.id == id }) else { return true }
+            return tab.lastAccessed < cutoff
+        }
+        for id in candidates {
+            removeWebView(for: id)
+        }
+    }
+
+    func checkAndApplyAdGuardOTA(force: Bool = false) async -> Bool {
+        guard let appState else { return false }
+        let updated = await appState.adGuardUpdater.checkForUpdates(force: force)
+        if updated {
+            syncUserscriptsToOpenTabs()
+        }
+        return updated
+    }
+
     /// Called when the app transitions to `.background` (swipe home or lock screen).
     /// Keeps AVAudioSession active, updates Lock Screen Now Playing info, and auto-resumes
     /// any playing HTML5 video/audio that iOS WebKit tries to pause on background entry.
@@ -451,8 +518,10 @@ final class WebViewManager: NSObject, ObservableObject {
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         ))
-        if let ruleList = appState?.adBlock.compiledRuleList, appState?.settings.adBlockEnabled == true {
-            ucc.add(ruleList)
+        if let appState, appState.settings.adBlockEnabled {
+            for ruleList in appState.adBlock.compiledRuleLists {
+                ucc.add(ruleList)
+            }
         }
 
         // Inject enabled Userscripts with @match filtering + GM_* compatibility shim (#120)
@@ -1311,7 +1380,7 @@ extension WebViewManager: WKScriptMessageHandler {
 
             case "adblockPopup":
                 let kind = payload["kind"] as? String ?? "popup"
-                let reason = payload["reason"] as? String ?? "AdGuard Lite v2.1.0"
+                let reason = payload["reason"] as? String ?? "AdGuard Lite"
                 self.blockedPopupCount += 1
                 self.appState?.adBlock.recordPopupBlock(host: host, target: kind, reason: reason)
 
