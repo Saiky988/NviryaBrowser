@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Chrome iOS-inspired Start Page for Nvism:
-/// - Sharp editorial wordmark (`Nvism.`) — no rounded/rainbow font
-/// - Non-overlapping Pull-Down header with true squish-and-stretch ink droplet (`↻` 0°→45° → `+` / `×`)
-/// - Strictly resets on scroll-back / release (never sticks or double-triggers!)
+/// Chrome iOS-inspired Start Page for Nvism with a true 3-layer Pull-to-Refresh gesture:
+/// 1. Magnetic detent (~65% threshold) + elastic rubber-band pill stretch
+/// 2. Armed state (visibly swelled pill + medium haptic signaling ready-to-fire)
+/// 3. Commit expansion & fade ripple on release (or smooth retract when cancelled / unarmed)
 struct StartPageView: View {
     let tab: BrowserTab
     @EnvironmentObject var appState: AppState
@@ -13,20 +13,29 @@ struct StartPageView: View {
     @State private var newShortcutTitle = ""
     @State private var newShortcutURL = ""
 
-    // Strict Chrome Pull-Down State (Single Source of Truth)
-    @State private var pullOffset: CGFloat = 0
-    @State private var pullExpanded = false
-    @State private var pullLockedUntilTop = false
+    // 3-Layer Chrome Pull Gesture State
+    @State private var pullDepth: CGFloat = 0          // vertical pull amount (pt)
+    @State private var pullVisible = false             // tray open
+    @State private var isArmed = false                 // passed vertical commit threshold
+    @State private var isCommitting = false            // Layer 3 ripple animation playing
+    @State private var commitScale: CGFloat = 1.0
+    @State private var commitOpacity: Double = 1.0
+    @State private var pullLocked = false              // prevents double-trigger during cooldown
     @State private var isAtTop = true
+    @State private var fingerX: CGFloat = 0            // continuous finger X relative to center
     @State private var activePullSlot: PullSlot = .reload
-    @State private var dragStretchX: CGFloat = 0 // continuous horizontal drag delta while expanded
+
+    private let slotSpacing: CGFloat = 92
+    private let snapThreshold: CGFloat = 60            // ~65% of slotSpacing (magnetic detent)
+    private let openThreshold: CGFloat = 32            // tray starts appearing smoothly
+    private let armThreshold: CGFloat = 78             // vertical pull required to arm action
 
     private enum PullSlot: Int {
         case newTab = -1
         case reload = 0
         case closeTab = 1
 
-        var offsetX: CGFloat { CGFloat(rawValue) * 96 }
+        func centerX(spacing: CGFloat) -> CGFloat { CGFloat(rawValue) * spacing }
     }
 
     private var lang: AppLanguage { appState.settings.language }
@@ -64,11 +73,13 @@ struct StartPageView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 13) {
-                    // Non-overlapping Pull-Down Slot (pushes content down cleanly, NEVER covers Nvism!)
-                    if pullOffset > 8 || pullExpanded {
-                        chromeInkPullBar
-                            .frame(height: pullExpanded ? 78 : min(72, pullOffset * 0.95))
-                            .transition(.move(edge: .top).combined(with: .scale(scale: 0.90)))
+                    // Clean inline Pull-to-Refresh tray (pushes content down, never clipped by Dynamic Island!)
+                    if pullVisible || isCommitting {
+                        chromeThreeLayerPullBar
+                            .frame(height: isCommitting ? 82 : min(92, max(54, pullDepth * 0.92)))
+                            .padding(.top, 6)
+                            .clipped()
+                            .transition(.move(edge: .top).combined(with: .scale(scale: 0.92)))
                     }
 
                     // 1. Top utility bar: Customize (left) + Account Avatar (right)
@@ -99,9 +110,9 @@ struct StartPageView: View {
                         .buttonStyle(NVSpringButtonStyle())
                     }
                     .padding(.horizontal, hPad)
-                    .padding(.top, pullExpanded ? 2 : (isPC ? 6 : 8))
+                    .padding(.top, pullVisible ? 2 : (isPC ? 6 : 8))
 
-                    // 2. Sharp Editorial Wordmark (`Nvism.`) — zero rounded/rainbow childish style
+                    // 2. Sharp Editorial Wordmark (`Nvism.`)
                     VStack(spacing: 4) {
                         if isPriv {
                             Image(systemName: "eyeglasses")
@@ -399,60 +410,80 @@ struct StartPageView: View {
                 geo.contentOffset.y + geo.contentInsets.top
             } action: { _, offset in
                 isAtTop = offset <= 2
-                // Strict release reset when scrolling away from top
-                if offset > 8 {
-                    if pullExpanded || pullOffset > 0 {
-                        resetPullGesture()
-                    }
-                    pullLockedUntilTop = false
-                    return
-                }
-                if !pullExpanded && !pullLockedUntilTop {
-                    let pulled = max(0, -offset)
-                    pullOffset = pulled
-                    if pulled > 68 {
-                        activatePullExpansion()
-                    }
+                if offset > 8 && !isCommitting {
+                    if pullVisible { resetPullImmediately() }
+                    pullLocked = false
                 }
             }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 10)
                     .onChanged { value in
-                        // If user drags back up sharply while expanded, dismiss cleanly without triggering!
-                        if pullExpanded {
-                            if value.translation.height < -30 {
-                                resetPullGesture()
-                                pullLockedUntilTop = true
-                                return
+                        guard !isCommitting, !pullLocked else { return }
+                        let dy = value.translation.height
+                        let dx = value.translation.width
+
+                        // Only begin if scrolled to top and dragging downward
+                        if !pullVisible {
+                            guard isAtTop && dy > 16 else { return }
+                            pullDepth = dy
+                            if dy >= openThreshold {
+                                withAnimation(NVSpring.snappy) {
+                                    pullVisible = true
+                                    activePullSlot = .reload
+                                    fingerX = 0
+                                }
                             }
-                            let clampedX = max(-108, min(108, value.translation.width))
-                            dragStretchX = clampedX
-                            let next: PullSlot = clampedX < -46 ? .newTab : (clampedX > 46 ? .closeTab : .reload)
-                            if next != activePullSlot {
-                                activePullSlot = next
-                                HapticsManager.shared.select()
+                            return
+                        }
+
+                        // Cancel cleanly if pushed back up
+                        if dy < 12 {
+                            resetPullImmediately()
+                            return
+                        }
+
+                        pullDepth = dy
+
+                        // Layer 2: Armed State threshold (with hysteresis so it doesn't flicker)
+                        let nextArmed = isArmed ? (dy >= armThreshold - 22) : (dy >= armThreshold)
+                        if nextArmed != isArmed {
+                            isArmed = nextArmed
+                            if nextArmed { HapticsManager.shared.medium() }
+                        }
+
+                        // Layer 1: Rubber-band stretch + Magnetic detent (~65% threshold to snap!)
+                        let clampedX = max(-slotSpacing * 1.15, min(slotSpacing * 1.15, dx))
+                        fingerX = clampedX
+
+                        let currentAnchor = activePullSlot.centerX(spacing: slotSpacing)
+                        let deltaFromAnchor = clampedX - currentAnchor
+                        var targetSlot = activePullSlot
+
+                        if activePullSlot == .reload {
+                            if deltaFromAnchor <= -snapThreshold { targetSlot = .newTab }
+                            else if deltaFromAnchor >= snapThreshold { targetSlot = .closeTab }
+                        } else if activePullSlot == .newTab {
+                            if deltaFromAnchor >= snapThreshold { targetSlot = .reload }
+                        } else if activePullSlot == .closeTab {
+                            if deltaFromAnchor <= -snapThreshold { targetSlot = .reload }
+                        }
+
+                        if targetSlot != activePullSlot {
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.62)) {
+                                activePullSlot = targetSlot
                             }
-                        } else if isAtTop && !pullLockedUntilTop && value.translation.height > 12 {
-                            pullOffset = max(pullOffset, value.translation.height * 0.72)
-                            if value.translation.height > 92 {
-                                activatePullExpansion()
-                            }
+                            HapticsManager.shared.select()
                         }
                     }
-                    .onEnded { value in
-                        if pullExpanded {
-                            // Only execute if user didn't cancel by sliding upward
-                            if value.translation.height >= -20 {
-                                executePullAction(activePullSlot)
-                            }
-                            resetPullGesture()
-                            pullLockedUntilTop = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                                pullLockedUntilTop = false
-                            }
-                        } else if pullOffset > 0 {
-                            resetPullGesture()
+                    .onEnded { _ in
+                        guard !isCommitting else { return }
+                        guard pullVisible && isArmed else {
+                            // Released before arming -> smooth retract, NO action fired!
+                            resetPullImmediately()
+                            return
                         }
+                        // Layer 3: Commit expansion & fade ripple + execute action
+                        triggerCommitAndAction(activePullSlot)
                     }
             )
             .background {
@@ -489,7 +520,7 @@ struct StartPageView: View {
         }
     }
 
-    // MARK: - Sharp Editorial Wordmark (`Nvism.` — zero rounded/rainbow vibe)
+    // MARK: - Sharp Editorial Wordmark (`Nvism.`)
 
     @ViewBuilder
     private func wordmarkView(isNarrow: Bool) -> some View {
@@ -500,7 +531,7 @@ struct StartPageView: View {
                     .foregroundStyle(.white)
                 if !isPriv {
                     Text(".")
-                        .foregroundStyle(Color(red: 0.376, green: 0.647, blue: 0.980)) // #60A5FA
+                        .foregroundStyle(Color(red: 0.376, green: 0.647, blue: 0.980))
                 }
             }
             .font(.system(size: fontSize, weight: .bold, design: .default))
@@ -517,67 +548,72 @@ struct StartPageView: View {
         }
     }
 
-    // MARK: - True Squish & Stretch Ink-Drop Pull Bar
+    // MARK: - 3-Layer Chrome Pull-to-Refresh Tray
 
-    private var chromeInkPullBar: some View {
-        let rotateProgress = min(1.0, max(0.0, pullOffset / 60.0))
-        let angle = pullExpanded ? 45.0 : Double(rotateProgress * 45.0)
-        // Continuous rubber-band horizontal stretch + vertical squish!
-        let stretchAmt = abs(dragStretchX)
-        let normStretch = min(1.0, stretchAmt / 96.0)
-        let baseSize: CGFloat = 54
-        let inkWidth = pullExpanded ? (baseSize + stretchAmt * 0.96) : baseSize
-        let inkHeight = pullExpanded ? (baseSize - normStretch * 10.0) : baseSize
-        let inkCenterX = pullExpanded ? (dragStretchX * 0.48) : 0
+    private var chromeThreeLayerPullBar: some View {
+        let anchorX = activePullSlot.centerX(spacing: slotSpacing)
+        let rubberDelta = (fingerX - anchorX) * 0.55 // rubber-band resistance toward next detent
+        let clampedStretch = max(-slotSpacing * 0.72, min(slotSpacing * 0.72, rubberDelta))
+
+        // Pill base size swells clearly in Layer 2 (Armed state)
+        let baseDiameter: CGFloat = isArmed ? 64 : 50
+        let stretchAmt = abs(clampedStretch)
+        let pillWidth = isCommitting ? baseDiameter : (baseDiameter + stretchAmt)
+        let pillHeight = isCommitting ? baseDiameter : max(42, baseDiameter - stretchAmt * 0.14)
+        let pillCenterX = isCommitting ? anchorX : (anchorX + clampedStretch * 0.5)
+
+        let rotateDeg = min(45.0, max(0.0, Double((pullDepth - openThreshold) / max(1, armThreshold - openThreshold)) * 45.0))
+        let sideReveal = min(1.0, max(0.0, Double((pullDepth - openThreshold) / 30.0)))
 
         return VStack(spacing: 4) {
             ZStack {
-                if pullExpanded {
-                    Capsule()
-                        .fill(isPriv ? Color.white.opacity(0.18) : NVColor.pill)
-                        .frame(width: inkWidth, height: inkHeight)
-                        .offset(x: inkCenterX)
-                        .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.78), value: dragStretchX)
-                }
+                // Elastic magnetic pill (Layer 1 stretch + Layer 2 armed swell + Layer 3 ripple expand/fade)
+                Capsule()
+                    .fill(isPriv ? Color.white.opacity(isArmed ? 0.24 : 0.14) : (isArmed ? NVColor.pill : NVColor.pill.opacity(0.75)))
+                    .frame(width: pillWidth, height: pillHeight)
+                    .offset(x: pillCenterX)
+                    .scaleEffect(isCommitting ? commitScale : 1.0)
+                    .opacity(isCommitting ? commitOpacity : 1.0)
+                    .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.76), value: fingerX)
+                    .animation(.spring(response: 0.26, dampingFraction: 0.65), value: isArmed)
 
                 // Left: New Tab `+`
                 Image(systemName: "plus")
-                    .font(.system(size: 20, weight: .medium))
+                    .font(.system(size: 20, weight: activePullSlot == .newTab ? .semibold : .regular))
                     .foregroundStyle(isPriv ? .white : .primary)
-                    .frame(width: 54, height: 54)
-                    .offset(x: pullExpanded ? PullSlot.newTab.offsetX : 0)
-                    .scaleEffect(pullExpanded ? (activePullSlot == .newTab ? 1.12 : 0.92) : 0.35)
-                    .opacity(pullExpanded ? (activePullSlot == .newTab ? 1.0 : 0.65) : 0)
+                    .frame(width: 56, height: 56)
+                    .offset(x: -slotSpacing * CGFloat(sideReveal))
+                    .scaleEffect(activePullSlot == .newTab ? (isArmed ? 1.16 : 1.06) : 0.92)
+                    .opacity(sideReveal * (activePullSlot == .newTab ? 1.0 : 0.62) * (isCommitting && activePullSlot != .newTab ? 0.0 : 1.0))
 
-                // Center: Reload `↻` (rotates 0° → 45°)
+                // Center: Reload `↻`
                 Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: 20, weight: activePullSlot == .reload ? .semibold : .regular))
                     .foregroundStyle(isPriv ? .white : .primary)
-                    .rotationEffect(.degrees(angle))
-                    .frame(width: 54, height: 54)
-                    .scaleEffect(pullExpanded && activePullSlot == .reload ? 1.10 : 1.0)
-                    .opacity(pullExpanded ? (activePullSlot == .reload ? 1.0 : 0.65) : Double(rotateProgress))
+                    .rotationEffect(.degrees(isArmed ? 45 : rotateDeg))
+                    .frame(width: 56, height: 56)
+                    .scaleEffect(activePullSlot == .reload ? (isArmed ? 1.16 : 1.04) : 0.92)
+                    .opacity((activePullSlot == .reload ? 1.0 : 0.62) * (isCommitting && activePullSlot != .reload ? 0.0 : 1.0))
 
                 // Right: Close Tab `×`
                 Image(systemName: "xmark")
-                    .font(.system(size: 19, weight: .medium))
+                    .font(.system(size: 19, weight: activePullSlot == .closeTab ? .semibold : .regular))
                     .foregroundStyle(isPriv ? .white : .primary)
-                    .frame(width: 54, height: 54)
-                    .offset(x: pullExpanded ? PullSlot.closeTab.offsetX : 0)
-                    .scaleEffect(pullExpanded ? (activePullSlot == .closeTab ? 1.12 : 0.92) : 0.35)
-                    .opacity(pullExpanded ? (activePullSlot == .closeTab ? 1.0 : 0.65) : 0)
+                    .frame(width: 56, height: 56)
+                    .offset(x: slotSpacing * CGFloat(sideReveal))
+                    .scaleEffect(activePullSlot == .closeTab ? (isArmed ? 1.16 : 1.06) : 0.92)
+                    .opacity(sideReveal * (activePullSlot == .closeTab ? 1.0 : 0.62) * (isCommitting && activePullSlot != .closeTab ? 0.0 : 1.0))
             }
-            .frame(height: 54)
+            .frame(height: 68)
 
-            if pullExpanded {
-                Text(slotLabel(activePullSlot))
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(isPriv ? Color.white.opacity(0.8) : .secondary)
-                    .offset(x: activePullSlot.offsetX)
-                    .animation(NVSpring.snappy, value: activePullSlot)
-            }
+            // Caption only tracks snapped slot (never jumps prematurely!)
+            Text(slotLabel(activePullSlot))
+                .font(.caption2.weight(isArmed ? .semibold : .medium))
+                .foregroundStyle(isPriv ? Color.white.opacity(isArmed ? 0.92 : 0.6) : (isArmed ? Color.primary.opacity(0.85) : Color.secondary))
+                .offset(x: anchorX)
+                .opacity(isCommitting ? 0.0 : sideReveal)
+                .animation(.spring(response: 0.24, dampingFraction: 0.72), value: activePullSlot)
         }
-        .padding(.top, 4)
     }
 
     private func slotLabel(_ slot: PullSlot) -> String {
@@ -588,36 +624,46 @@ struct StartPageView: View {
         }
     }
 
-    private func activatePullExpansion() {
-        guard !pullExpanded else { return }
-        HapticsManager.shared.pop()
-        activePullSlot = .reload
-        dragStretchX = 0
-        withAnimation(NVSpring.bouncy) {
-            pullExpanded = true
-        }
-    }
+    private func triggerCommitAndAction(_ slot: PullSlot) {
+        isCommitting = true
+        pullLocked = true
+        commitScale = 1.0
+        commitOpacity = 1.0
+        HapticsManager.shared.success()
 
-    private func executePullAction(_ slot: PullSlot) {
+        withAnimation(.easeOut(duration: 0.24)) {
+            commitScale = 2.35
+            commitOpacity = 0.0
+        }
+
+        // Execute action cleanly on release
         switch slot {
         case .newTab:
             _ = appState.createNewTab(isPrivate: isPriv)
-            HapticsManager.shared.success()
         case .reload:
             Task { _ = await webManager.checkAndApplyAdGuardOTA(force: true) }
-            HapticsManager.shared.tap()
         case .closeTab:
             appState.closeTab(id: tab.id)
-            HapticsManager.shared.tap()
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+            isCommitting = false
+            commitScale = 1.0
+            commitOpacity = 1.0
+            resetPullImmediately()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                pullLocked = false
+            }
         }
     }
 
-    private func resetPullGesture() {
+    private func resetPullImmediately() {
         withAnimation(NVSpring.snappy) {
-            pullExpanded = false
-            pullOffset = 0
+            pullVisible = false
+            isArmed = false
+            pullDepth = 0
+            fingerX = 0
             activePullSlot = .reload
-            dragStretchX = 0
         }
     }
 

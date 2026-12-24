@@ -217,7 +217,7 @@ struct OnboardingView: View {
     }
 }
 
-// MARK: - Full Privacy Notice Reader Sheet (v1.0)
+// MARK: - Privacy Notice Reader Sheet (v2.0)
 
 struct PrivacyNoticeDocumentView: View {
     @Environment(\.dismiss) private var dismiss
@@ -227,60 +227,47 @@ struct PrivacyNoticeDocumentView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Nvirya Browser — Privacy Notice")
+                        Text("Nvism — Privacy Notice")
                             .font(.title2.bold())
-                        Text("Phiên bản: 1.0 · Ngày có hiệu lực: 12/12/2026")
+                        Text("Phiên bản: 2.0 · Ngày có hiệu lực: 24/12/2026")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
 
                     legalSection("1. Giới thiệu", """
-Nvirya Browser được xây dựng với định hướng bảo vệ quyền riêng tư và hạn chế tối đa việc thu thập dữ liệu người dùng.
+Nvism (com.nvirya.browser) được xây dựng theo định hướng bảo vệ quyền riêng tư và mô hình local-first: toàn bộ dữ liệu duyệt web được xử lý và lưu trữ ngay trên thiết bị của bạn.
 
-Ứng dụng được thiết kế theo mô hình local-first: dữ liệu duyệt web được xử lý và lưu trữ trên thiết bị của người dùng. Nvirya Browser không yêu cầu tài khoản, không triển khai telemetry và không gửi dữ liệu sử dụng về máy chủ của Nvirya.
-
-Thông báo này giải thích cách ứng dụng xử lý dữ liệu và những giới hạn liên quan đến quyền riêng tư khi sử dụng trình duyệt.
+Ứng dụng không yêu cầu tạo tài khoản Nvism, không triển khai telemetry hay analytics, và không gửi lịch sử duyệt web về máy chủ của Nvirya.
 """)
 
-                    legalSection("2. Dữ liệu Nvirya Browser xử lý", """
-Để cung cấp các chức năng duyệt web, ứng dụng có thể xử lý và lưu trữ cục bộ trên thiết bị:
-• Lịch sử duyệt web (không lưu đối với thẻ riêng tư).
-• Bookmark, danh sách đọc và các trang đã lưu.
-• Tab đang mở, nhóm tab và thông tin điều hướng.
-• Cookie và dữ liệu website do trình duyệt quản lý.
-• Tệp được tải xuống trong thư mục ứng dụng.
-• Cài đặt, tùy chọn giao diện, tỉ lệ phóng trang và hồ sơ website.
-
-Những dữ liệu này chỉ phục vụ chức năng trên thiết bị và không được Nvirya Browser chủ động gửi về máy chủ của Nvirya.
+                    legalSection("2. Dữ liệu lưu cục bộ trên thiết bị", """
+• Lịch sử duyệt web (không lưu đối với thẻ Ẩn danh).
+• Dấu trang, danh sách đọc, ghi chú và các trang đã lưu offline (PDF/WebArchive).
+• Thẻ đang mở, nhóm thẻ, ảnh thu nhỏ (được nén JPEG và giới hạn tự động).
+• Cookie, cache web và dữ liệu website do WebKit quản lý (hỗ trợ giới hạn & tự động dọn).
+• Tệp đã tải về trong thư mục ứng dụng.
+• Cài đặt giao diện, ảnh nền trang chủ, hồ sơ website và userscripts do bạn cài.
 """)
 
-                    legalSection("3. Telemetry và phân tích sử dụng", """
-Nvirya Browser không triển khai telemetry. Ứng dụng không chủ động gửi về Nvirya:
-• Lịch sử duyệt web hoặc URL người dùng truy cập.
-• Từ khóa tìm kiếm.
-• Thống kê sử dụng ứng dụng.
-• Báo cáo crash hoặc dữ liệu chẩn đoán tự động.
+                    legalSection("3. Cập nhật AdGuard Lite OTA", """
+Để cập nhật bộ lọc quảng cáo nhanh chóng không cần cài lại ứng dụng, Nvism định kỳ kiểm tra manifest công khai tại https://adblock.nvirya.com (không gửi lịch sử, URL hay mã định danh người dùng).
 
-Nvirya Browser không sử dụng dữ liệu duyệt web để xây dựng hồ sơ người dùng hoặc phục vụ quảng cáo.
+Mọi bản script tải về đều được xác thực toàn vẹn bằng SHA-256 và chữ ký số Ed25519 (CryptoKit) trước khi áp dụng, và luôn có bản dự phòng tích hợp sẵn.
 """)
 
-                    legalSection("4. Bộ lọc quảng cáo và bảo vệ quyền riêng tư", """
-Nvirya Browser sử dụng bộ lọc đóng gói sẵn trong ứng dụng kết hợp quy tắc người dùng tự cấu hình:
-• Các quy tắc lọc được xử lý trực tiếp trên thiết bị theo khả năng của WebKit.
-• Người dùng có thể chủ động bật/tắt Lá chắn Nvirya theo từng website hoặc cập nhật bộ lọc tùy chọn.
-• Hiệu quả lọc có thể khác nhau tùy website, nội dung và kỹ thuật quảng cáo được sử dụng.
+                    legalSection("4. Tài khoản Google & Hồ sơ tuỳ chỉnh", """
+Nvism không tích hợp SDK theo dõi của Google và không thu thập mật khẩu hay mã OAuth. Khi bạn chọn đăng nhập Google, trình duyệt mở trực tiếp trang chính thức của Google và dùng kho cookie cục bộ chuẩn của WKWebView. Tên, email và ảnh đại diện hiển thị ở góc trên Start Page chỉ được lưu cục bộ trong thiết bị để tiện nhận diện và chuyển đổi nhanh.
 """)
 
-                    legalSection("5. Website và dịch vụ bên thứ ba", """
-Nvirya Browser là công cụ truy cập Internet, không thể kiểm soát toàn bộ hoạt động của các website bên thứ ba. Khi bạn truy cập website, website đó và dịch vụ tích hợp (như công cụ tìm kiếm, máy chủ DoH bạn chọn, hoặc biểu tượng favicon) có thể nhận địa chỉ IP công khai, thông tin trình duyệt và yêu cầu mạng thông thường theo chính sách riêng của họ.
+                    legalSection("5. Dịch vụ bên thứ ba", """
+Khi bạn truy cập website hoặc bật tính năng tuỳ chọn (công cụ tìm kiếm, DNS over HTTPS bạn chọn, tải favicon từ dịch vụ chuẩn), các máy chủ đó chỉ nhận yêu cầu mạng thông thường theo chính sách riêng của họ.
 """)
 
-                    legalSection("6. Lưu trữ và quyền kiểm soát của người dùng", """
-Bạn có thể xóa lịch sử, cookie, dữ liệu website hoặc toàn bộ dữ liệu duyệt web trực tiếp trong Cài đặt > Quyền riêng tư & Bảo mật bất kỳ lúc nào. Khi bật chế độ Riêng tư (Private), trình duyệt sử dụng kho dữ liệu không bền vững (non-persistent) và không ghi vào lịch sử hoặc Truy cập gần đây.
+                    legalSection("6. Quyền kiểm soát dữ liệu", """
+Bạn có thể giới hạn dung lượng cache (50 / 100 / 200 / 500 MB), bật tự dọn cache khi vượt mức, hoặc xoá lịch sử, cookie và dữ liệu từng trang bất kỳ lúc nào trong Cài đặt > Bộ nhớ & Cache. Chế độ Ẩn danh dùng kho dữ liệu tạm thời (non-persistent) và hỗ trợ khoá bằng Face ID.
 """)
 
                     legalSection("7. Liên hệ", """
-Mọi câu hỏi liên quan đến quyền riêng tư vui lòng liên hệ:
 • Nhà phát triển: Saiky988 (Tuấn Khang)
 • Email hỗ trợ: support@nvirya.com
 • Website: https://nvirya.com
@@ -288,6 +275,7 @@ Mọi câu hỏi liên quan đến quyền riêng tư vui lòng liên hệ:
                 }
                 .padding(20)
             }
+            .background(NVColor.canvas.ignoresSafeArea())
             .navigationTitle("Privacy Notice")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -311,7 +299,7 @@ Mọi câu hỏi liên quan đến quyền riêng tư vui lòng liên hệ:
     }
 }
 
-// MARK: - Full Terms of Use Reader Sheet (v1.0)
+// MARK: - Terms of Use Reader Sheet (v2.0)
 
 struct TermsOfUseDocumentView: View {
     @Environment(\.dismiss) private var dismiss
@@ -321,41 +309,43 @@ struct TermsOfUseDocumentView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Nvirya Browser — Terms of Use")
+                        Text("Nvism — Terms of Use")
                             .font(.title2.bold())
-                        Text("Phiên bản: 1.0 · Ngày có hiệu lực: 12/12/2026")
+                        Text("Phiên bản: 2.0 · Ngày có hiệu lực: 24/12/2026")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
 
                     legalSection("1. Chấp nhận điều khoản", """
-Bằng việc cài đặt và sử dụng Nvirya Browser, bạn đồng ý với các Điều khoản sử dụng này. Nếu bạn không đồng ý, vui lòng ngừng sử dụng và gỡ cài đặt ứng dụng khỏi thiết bị.
+Bằng việc cài đặt và sử dụng Nvism, bạn đồng ý với các Điều khoản sử dụng này. Nếu không đồng ý, vui lòng ngừng sử dụng và gỡ cài đặt ứng dụng khỏi thiết bị.
 """)
 
                     legalSection("2. Phạm vi phần mềm", """
-Nvirya Browser là trình duyệt web chạy cục bộ trên iOS sử dụng nền tảng WebKit của Apple, cung cấp các tính năng duyệt web đa thẻ, chia đôi màn hình, chế độ PC, bong bóng nổi, chặn quảng cáo và công cụ dành cho nhà phát triển (DevTools).
+Nvism là trình duyệt web chạy cục bộ trên iOS dựa trên WebKit của Apple, cung cấp duyệt web đa thẻ, nhóm thẻ, chia đôi màn hình, chế độ máy tính, bóng nổi, chặn quảng cáo (WKContentRuleList + AdGuard Lite OTA), lưu trang offline và công cụ dành cho nhà phát triển (DevTools).
 """)
 
                     legalSection("3. Trách nhiệm người dùng", """
-Bạn hoàn toàn chịu trách nhiệm về nội dung bạn truy cập, tệp bạn tải xuống, userscript hoặc quy tắc chặn tùy chỉnh bạn thêm vào ứng dụng, cũng như việc tuân thủ pháp luật hiện hành và điều khoản của các website bên thứ ba.
+Bạn tự chịu trách nhiệm về nội dung truy cập, tệp tải xuống, userscript, danh sách lọc hoặc quy tắc tuỳ chỉnh bạn thêm vào ứng dụng, cũng như việc tuân thủ pháp luật hiện hành và điều khoản của các website bên thứ ba.
 """)
 
-                    legalSection("4. Tính năng chặn quảng cáo & Bảo mật", """
-Lá chắn Nvirya, cảnh báo chuyển hướng/popup, DoH DNS và các biện pháp giảm nhận diện trình duyệt được cung cấp nhằm nâng cao trải nghiệm duyệt web nhưng không đảm bảo chặn 100% quảng cáo, mã độc hay mang lại ẩn danh tuyệt đối trên Internet.
+                    legalSection("4. Chặn quảng cáo & Bảo mật", """
+Lá chắn Nvism, cảnh báo chuyển hướng/popup, DoH DNS, giới hạn cache tự động và biện pháp giảm nhận diện trình duyệt nhằm nâng cao trải nghiệm và an toàn, nhưng không đảm bảo chặn 100% quảng cáo, mã độc hoặc ẩn danh tuyệt đối.
 """)
 
-                    legalSection("5. Tuyên bố miễn trừ trách nhiệm", """
-Ứng dụng được cung cấp theo nguyên trạng ("AS IS") không kèm bảo đảm tuyệt đối về tính liên tục hoặc tương thích với mọi website bên thứ ba. Nhà phát triển không chịu trách nhiệm đối với nội dung, tổn thất dữ liệu hoặc sự cố phát sinh từ website bên thứ ba.
+                    legalSection("5. Miễn trừ trách nhiệm", """
+Ứng dụng được cung cấp theo nguyên trạng ("AS IS") không kèm bảo đảm tuyệt đối về tính liên tục hoặc tương thích với mọi website bên thứ ba. Nhà phát triển không chịu trách nhiệm đối với nội dung, gián đoạn hay tổn thất phát sinh từ website/dịch vụ bên thứ ba.
 """)
 
                     legalSection("6. Cập nhật & Liên hệ", """
-Điều khoản có thể được cập nhật theo các phiên bản mới của Nvirya Browser.
+Điều khoản có thể được cập nhật theo các phiên bản mới của Nvism.
 • Nhà phát triển: Saiky988 (Tuấn Khang)
 • Email hỗ trợ: support@nvirya.com
+• Website: https://nvirya.com
 """)
                 }
                 .padding(20)
             }
+            .background(NVColor.canvas.ignoresSafeArea())
             .navigationTitle("Terms of Use")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
