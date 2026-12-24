@@ -20,15 +20,16 @@ struct StartPageView: View {
     @State private var isCommitting = false            // Layer 3 ripple animation playing
     @State private var commitScale: CGFloat = 1.0
     @State private var commitOpacity: Double = 1.0
+    @State private var trayOpacity: Double = 0.0       // smooth fade in/out for entire tray
     @State private var pullLocked = false              // prevents double-trigger during cooldown
     @State private var isAtTop = true
     @State private var fingerX: CGFloat = 0            // continuous finger X relative to center
     @State private var activePullSlot: PullSlot = .reload
 
-    private let slotSpacing: CGFloat = 92
-    private let snapThreshold: CGFloat = 60            // ~65% of slotSpacing (magnetic detent)
-    private let openThreshold: CGFloat = 32            // tray starts appearing smoothly
-    private let armThreshold: CGFloat = 78             // vertical pull required to arm action
+    private let slotSpacing: CGFloat = 94
+    private let snapThreshold: CGFloat = 60            // ~64% of slotSpacing (magnetic detent)
+    private let openThreshold: CGFloat = 24            // tray starts appearing smoothly
+    private let armThreshold: CGFloat = 76             // vertical pull required to arm action
 
     private enum PullSlot: Int {
         case newTab = -1
@@ -70,47 +71,40 @@ struct StartPageView: View {
         GeometryReader { geo in
             let isNarrow = geo.size.width < 280
             let hPad: CGFloat = isNarrow ? 12 : 16
+            let contentShiftY: CGFloat = (pullVisible && !isCommitting) ? min(92, max(0, pullDepth * 0.72)) : 0
 
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 13) {
-                    // Clean inline Pull-to-Refresh tray (pushes content down, never clipped by Dynamic Island!)
-                    if pullVisible || isCommitting {
-                        chromeThreeLayerPullBar
-                            .frame(height: isCommitting ? 82 : min(92, max(54, pullDepth * 0.92)))
-                            .padding(.top, 6)
-                            .clipped()
-                            .transition(.move(edge: .top).combined(with: .scale(scale: 0.92)))
-                    }
+            ZStack(alignment: .top) {
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 13) {
+                        // 1. Top utility bar: Customize (left) + Account Avatar (right)
+                        HStack {
+                            Button { appState.activeSheet = .settings } label: {
+                                Image(systemName: "pencil")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(hasWallpaper ? Color.black.opacity(0.8) : (isPriv ? Color.white.opacity(0.85) : accent))
+                                    .frame(width: 36, height: 36)
+                                    .background(pillColor.opacity(0.88), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            }
+                            .buttonStyle(NVSpringButtonStyle())
 
-                    // 1. Top utility bar: Customize (left) + Account Avatar (right)
-                    HStack {
-                        Button { appState.activeSheet = .settings } label: {
-                            Image(systemName: "pencil")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(hasWallpaper ? Color.black.opacity(0.8) : (isPriv ? Color.white.opacity(0.85) : accent))
-                                .frame(width: 36, height: 36)
-                                .background(pillColor.opacity(0.88), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            Spacer()
+
+                            Button {
+                                appState.activeSheet = .account
+                                HapticsManager.shared.tap()
+                            } label: {
+                                NvismAccountAvatarView(
+                                    avatarURLString: appState.settings.accountAvatarURL,
+                                    name: appState.settings.accountName,
+                                    size: 34,
+                                    showRing: isAccountSignedIn,
+                                    gapColor: hasWallpaper ? Color.black.opacity(0.25) : canvasColor
+                                )
+                            }
+                            .buttonStyle(NVSpringButtonStyle())
                         }
-                        .buttonStyle(NVSpringButtonStyle())
-
-                        Spacer()
-
-                        Button {
-                            appState.activeSheet = .account
-                            HapticsManager.shared.tap()
-                        } label: {
-                            NvismAccountAvatarView(
-                                avatarURLString: appState.settings.accountAvatarURL,
-                                name: appState.settings.accountName,
-                                size: 34,
-                                showRing: isAccountSignedIn,
-                                gapColor: hasWallpaper ? Color.black.opacity(0.25) : canvasColor
-                            )
-                        }
-                        .buttonStyle(NVSpringButtonStyle())
-                    }
-                    .padding(.horizontal, hPad)
-                    .padding(.top, pullVisible ? 2 : (isPC ? 6 : 8))
+                        .padding(.horizontal, hPad)
+                        .padding(.top, isPC ? 6 : 8)
 
                     // 2. Sharp Editorial Wordmark (`Nvism.`)
                     VStack(spacing: 4) {
@@ -406,86 +400,95 @@ struct StartPageView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 24)
             }
-            .onScrollGeometryChange(for: CGFloat.self) { geo in
-                geo.contentOffset.y + geo.contentInsets.top
-            } action: { _, offset in
-                isAtTop = offset <= 2
-                if offset > 8 && !isCommitting {
-                    if pullVisible { resetPullImmediately() }
-                    pullLocked = false
+                .offset(y: contentShiftY)
+                .animation(.interactiveSpring(response: 0.24, dampingFraction: 0.86), value: contentShiftY)
+                .onScrollGeometryChange(for: CGFloat.self) { geo in
+                    geo.contentOffset.y + geo.contentInsets.top
+                } action: { _, offset in
+                    isAtTop = offset <= 2
+                    if offset > 8 && !isCommitting {
+                        if pullVisible { resetPullImmediately() }
+                        pullLocked = false
+                    }
                 }
-            }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 10)
-                    .onChanged { value in
-                        guard !isCommitting, !pullLocked else { return }
-                        let dy = value.translation.height
-                        let dx = value.translation.width
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 10)
+                        .onChanged { value in
+                            guard !isCommitting, !pullLocked else { return }
+                            let dy = value.translation.height
+                            let dx = value.translation.width
 
-                        // Only begin if scrolled to top and dragging downward
-                        if !pullVisible {
-                            guard isAtTop && dy > 16 else { return }
-                            pullDepth = dy
-                            if dy >= openThreshold {
-                                withAnimation(NVSpring.snappy) {
-                                    pullVisible = true
+                            if !pullVisible {
+                                guard isAtTop && dy > 16 else { return }
+                                pullDepth = dy
+                                if dy >= openThreshold {
                                     activePullSlot = .reload
                                     fingerX = 0
+                                    withAnimation(.easeOut(duration: 0.18)) {
+                                        pullVisible = true
+                                        trayOpacity = 1.0
+                                    }
                                 }
+                                return
                             }
-                            return
-                        }
 
-                        // Cancel cleanly if pushed back up
-                        if dy < 12 {
-                            resetPullImmediately()
-                            return
-                        }
-
-                        pullDepth = dy
-
-                        // Layer 2: Armed State threshold (with hysteresis so it doesn't flicker)
-                        let nextArmed = isArmed ? (dy >= armThreshold - 22) : (dy >= armThreshold)
-                        if nextArmed != isArmed {
-                            isArmed = nextArmed
-                            if nextArmed { HapticsManager.shared.medium() }
-                        }
-
-                        // Layer 1: Rubber-band stretch + Magnetic detent (~65% threshold to snap!)
-                        let clampedX = max(-slotSpacing * 1.15, min(slotSpacing * 1.15, dx))
-                        fingerX = clampedX
-
-                        let currentAnchor = activePullSlot.centerX(spacing: slotSpacing)
-                        let deltaFromAnchor = clampedX - currentAnchor
-                        var targetSlot = activePullSlot
-
-                        if activePullSlot == .reload {
-                            if deltaFromAnchor <= -snapThreshold { targetSlot = .newTab }
-                            else if deltaFromAnchor >= snapThreshold { targetSlot = .closeTab }
-                        } else if activePullSlot == .newTab {
-                            if deltaFromAnchor >= snapThreshold { targetSlot = .reload }
-                        } else if activePullSlot == .closeTab {
-                            if deltaFromAnchor <= -snapThreshold { targetSlot = .reload }
-                        }
-
-                        if targetSlot != activePullSlot {
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.62)) {
-                                activePullSlot = targetSlot
+                            if dy < 14 {
+                                resetPullImmediately()
+                                return
                             }
-                            HapticsManager.shared.select()
+
+                            pullDepth = dy
+
+                            // Layer 2: Armed State threshold with hysteresis
+                            let nextArmed = isArmed ? (dy >= armThreshold - 22) : (dy >= armThreshold)
+                            if nextArmed != isArmed {
+                                isArmed = nextArmed
+                                if nextArmed { HapticsManager.shared.medium() }
+                            }
+
+                            // Layer 1: Rubber-band stretch + Magnetic detent (~64% threshold)
+                            let clampedX = max(-slotSpacing * 1.15, min(slotSpacing * 1.15, dx))
+                            fingerX = clampedX
+
+                            let currentAnchor = activePullSlot.centerX(spacing: slotSpacing)
+                            let deltaFromAnchor = clampedX - currentAnchor
+                            var targetSlot = activePullSlot
+
+                            if activePullSlot == .reload {
+                                if deltaFromAnchor <= -snapThreshold { targetSlot = .newTab }
+                                else if deltaFromAnchor >= snapThreshold { targetSlot = .closeTab }
+                            } else if activePullSlot == .newTab {
+                                if deltaFromAnchor >= snapThreshold { targetSlot = .reload }
+                            } else if activePullSlot == .closeTab {
+                                if deltaFromAnchor <= -snapThreshold { targetSlot = .reload }
+                            }
+
+                            if targetSlot != activePullSlot {
+                                withAnimation(.spring(response: 0.26, dampingFraction: 0.62)) {
+                                    activePullSlot = targetSlot
+                                }
+                                HapticsManager.shared.select()
+                            }
                         }
-                    }
-                    .onEnded { _ in
-                        guard !isCommitting else { return }
-                        guard pullVisible && isArmed else {
-                            // Released before arming -> smooth retract, NO action fired!
-                            resetPullImmediately()
-                            return
+                        .onEnded { _ in
+                            guard !isCommitting else { return }
+                            guard pullVisible && isArmed else {
+                                resetPullImmediately()
+                                return
+                            }
+                            triggerCommitAndAction(activePullSlot)
                         }
-                        // Layer 3: Commit expansion & fade ripple + execute action
-                        triggerCommitAndAction(activePullSlot)
-                    }
-            )
+                )
+
+                // Full-width unclipped overlay tray inside safe area (NEVER clipped, zero scroll jump!)
+                if pullVisible || isCommitting {
+                    chromeThreeLayerPullBar
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 10)
+                        .opacity(trayOpacity)
+                        .allowsHitTesting(false)
+                }
+            }
             .background {
                 if let bg = appState.homeBackgroundImage, !isPriv {
                     GeometryReader { bgGeo in
@@ -631,12 +634,12 @@ struct StartPageView: View {
         commitOpacity = 1.0
         HapticsManager.shared.success()
 
-        withAnimation(.easeOut(duration: 0.24)) {
+        withAnimation(.easeOut(duration: 0.22)) {
             commitScale = 2.35
             commitOpacity = 0.0
+            trayOpacity = 0.0
         }
 
-        // Execute action cleanly on release
         switch slot {
         case .newTab:
             _ = appState.createNewTab(isPrivate: isPriv)
@@ -646,24 +649,33 @@ struct StartPageView: View {
             appState.closeTab(id: tab.id)
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
             isCommitting = false
+            pullVisible = false
+            isArmed = false
+            pullDepth = 0
+            fingerX = 0
+            activePullSlot = .reload
             commitScale = 1.0
             commitOpacity = 1.0
-            resetPullImmediately()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
                 pullLocked = false
             }
         }
     }
 
     private func resetPullImmediately() {
-        withAnimation(NVSpring.snappy) {
-            pullVisible = false
+        withAnimation(.easeOut(duration: 0.18)) {
+            trayOpacity = 0.0
             isArmed = false
             pullDepth = 0
             fingerX = 0
             activePullSlot = .reload
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+            if !isCommitting && !isArmed && pullDepth == 0 {
+                pullVisible = false
+            }
         }
     }
 
