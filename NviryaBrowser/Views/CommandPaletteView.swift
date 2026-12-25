@@ -39,7 +39,7 @@ struct CommandPaletteView: View {
                     appState.isSplitViewEnabled = true
                 }
             },
-            BrowserCommand(title: "Open Nvirya Shield", subtitle: "AdBlock stats, rules & filtering log", icon: "shield.lefthalf.filled") {
+            BrowserCommand(title: "Open Nvism Shield", subtitle: "AdBlock stats, rules & filtering log", icon: "shield.lefthalf.filled") {
                 appState.showAdBlockSheet = true
             },
             BrowserCommand(title: "Element Picker", subtitle: "Tap any element on page to hide", icon: "eyedropper") {

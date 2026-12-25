@@ -16,20 +16,23 @@ struct StartPageView: View {
 
     // 3-Layer Chrome Pull Gesture State
     @State private var pullDepth: CGFloat = 0          // vertical pull amount (pt)
+    @State private var isDraggingPull = false          // tracks active finger drag (1:1 response)
     @State private var pullVisible = false             // tray open
     @State private var isArmed = false                 // passed vertical commit threshold
     @State private var isCommitting = false            // Layer 3 ripple animation playing
     @State private var commitScale: CGFloat = 1.0
     @State private var commitOpacity: Double = 1.0
-    @State private var trayOpacity: Double = 0.0       // smooth fade in/out for entire tray
     @State private var pullLocked = false              // prevents double-trigger during cooldown
+    @State private var pullStartedAt: Date?            // guards against accidental instant flicks
+    @State private var armedAt: Date?                  // requires brief dwell or deep pull
     @State private var fingerX: CGFloat = 0            // continuous finger X relative to center
     @State private var activePullSlot: PullSlot = .reload
 
     private let slotSpacing: CGFloat = 94
     private let snapThreshold: CGFloat = 61            // ~65% of slotSpacing (magnetic detent)
-    private let openThreshold: CGFloat = 20            // tray starts appearing smoothly
-    private let armThreshold: CGFloat = 72             // vertical pull required to arm action
+    private let openThreshold: CGFloat = 14            // responsive fade-in starts early
+    private let revealStart: CGFloat = 38              // side icons emerge after initial spin
+    private let armThreshold: CGFloat = 94             // deliberate pull required to arm action
 
     private enum PullSlot: Int {
         case newTab = -1
@@ -71,7 +74,10 @@ struct StartPageView: View {
         GeometryReader { geo in
             let isNarrow = geo.size.width < 280
             let hPad: CGFloat = isNarrow ? 12 : 16
-            let contentShiftY: CGFloat = (pullVisible && !isCommitting) ? min(92, max(0, pullDepth * 0.72)) : 0
+            let contentShiftY: CGFloat = (pullVisible && !isCommitting) ? min(104, max(0, pullDepth * 0.76)) : 0
+            let continuousTrayOpacity: Double = isCommitting
+                ? commitOpacity
+                : min(1.0, max(0.0, Double((pullDepth - openThreshold) / 28.0)))
 
             ZStack(alignment: .top) {
                 ScrollView(showsIndicators: false) {
@@ -410,14 +416,14 @@ struct StartPageView: View {
                 .padding(.bottom, 24)
             }
             .offset(y: contentShiftY)
-            .animation(.interactiveSpring(response: 0.24, dampingFraction: 0.86), value: contentShiftY)
+            .animation(isDraggingPull ? nil : .spring(response: 0.28, dampingFraction: 0.84), value: contentShiftY)
 
-                // Full-width unclipped overlay tray inside safe area (NEVER clipped, zero scroll jump!)
+                // Full-width unclipped overlay tray inside safe area (continuous finger-driven opacity & rotation!)
                 if pullVisible || isCommitting {
                     chromeThreeLayerPullBar
                         .frame(maxWidth: .infinity)
                         .padding(.top, 10)
-                        .opacity(trayOpacity)
+                        .opacity(continuousTrayOpacity)
                         .allowsHitTesting(false)
                 }
             }
@@ -497,8 +503,10 @@ struct StartPageView: View {
         let pillHeight = isCommitting ? baseDiameter : max(44, baseDiameter - stretchAmt * 0.14)
         let pillCenterX = isCommitting ? anchorX : (anchorX + clampedStretch * 0.45)
 
-        let rotateDeg = min(45.0, max(0.0, Double((pullDepth - openThreshold) / max(1, armThreshold - openThreshold)) * 45.0))
-        let sideReveal = min(1.0, max(0.0, Double((pullDepth - openThreshold) / 30.0)))
+        let rotateProgress = min(1.0, max(0.0, Double((pullDepth - openThreshold) / max(1, armThreshold - openThreshold))))
+        let rotateDeg = rotateProgress * 300.0
+        let sideReveal = min(1.0, max(0.0, Double((pullDepth - revealStart) / 42.0)))
+        let ringColor: Color = isPriv ? Color.white.opacity(isArmed ? 0.9 : 0.45) : (isArmed ? accent : Color.primary.opacity(0.32))
 
         return VStack(spacing: 4) {
             ZStack {
@@ -509,26 +517,38 @@ struct StartPageView: View {
                     .offset(x: pillCenterX)
                     .scaleEffect(isCommitting ? commitScale : 1.0)
                     .opacity(isCommitting ? commitOpacity : 1.0)
-                    .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.76), value: fingerX)
-                    .animation(.spring(response: 0.26, dampingFraction: 0.65), value: isArmed)
+                    .animation(.interactiveSpring(response: 0.20, dampingFraction: 0.78), value: fingerX)
+                    .animation(.spring(response: 0.26, dampingFraction: 0.66), value: isArmed)
 
-                // Left: New Tab `+`
+                // Progressive circular progress ring around center while pulling down
+                if !isCommitting && activePullSlot == .reload {
+                    Circle()
+                        .trim(from: 0, to: CGFloat(rotateProgress))
+                        .stroke(ringColor, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                        .frame(width: isArmed ? 64 : 50, height: isArmed ? 64 : 50)
+                        .rotationEffect(.degrees(-90))
+                        .opacity(rotateProgress > 0.05 && abs(fingerX) < 16 ? 1.0 : 0.0)
+                        .animation(.spring(response: 0.24, dampingFraction: 0.72), value: isArmed)
+                }
+
+                // Left: New Tab `+` (emerges smoothly after initial spin)
                 Image(systemName: "plus")
                     .font(.system(size: 20, weight: activePullSlot == .newTab ? .semibold : .regular))
                     .foregroundStyle(isPriv ? .white : .primary)
                     .frame(width: 56, height: 56)
                     .offset(x: -slotSpacing * CGFloat(sideReveal))
-                    .scaleEffect(activePullSlot == .newTab ? (isArmed ? 1.16 : 1.06) : 0.92)
-                    .opacity(sideReveal * (activePullSlot == .newTab ? 1.0 : 0.62) * (isCommitting && activePullSlot != .newTab ? 0.0 : 1.0))
+                    .scaleEffect(activePullSlot == .newTab ? (isArmed ? 1.16 : 1.06) : (0.78 + 0.14 * sideReveal))
+                    .opacity(sideReveal * (activePullSlot == .newTab ? 1.0 : 0.64) * (isCommitting && activePullSlot != .newTab ? 0.0 : 1.0))
 
-                // Center: Reload `↻`
+                // Center: Reload `↻` (smooth continuous rotation tied to pull progress)
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 20, weight: activePullSlot == .reload ? .semibold : .regular))
-                    .foregroundStyle(isPriv ? .white : .primary)
-                    .rotationEffect(.degrees(isArmed ? 45 : rotateDeg))
+                    .foregroundStyle(isPriv ? .white : (activePullSlot == .reload && isArmed ? accent : .primary))
+                    .rotationEffect(.degrees(isArmed ? 360 : rotateDeg))
                     .frame(width: 56, height: 56)
-                    .scaleEffect(activePullSlot == .reload ? (isArmed ? 1.16 : 1.04) : 0.92)
-                    .opacity((activePullSlot == .reload ? 1.0 : 0.62) * (isCommitting && activePullSlot != .reload ? 0.0 : 1.0))
+                    .scaleEffect(activePullSlot == .reload ? (isArmed ? 1.14 : 1.02) : 0.92)
+                    .opacity((activePullSlot == .reload ? 1.0 : 0.64) * (isCommitting && activePullSlot != .reload ? 0.0 : 1.0))
+                    .animation(.spring(response: 0.24, dampingFraction: 0.74), value: isArmed)
 
                 // Right: Close Tab `×`
                 Image(systemName: "xmark")
@@ -536,17 +556,17 @@ struct StartPageView: View {
                     .foregroundStyle(isPriv ? .white : .primary)
                     .frame(width: 56, height: 56)
                     .offset(x: slotSpacing * CGFloat(sideReveal))
-                    .scaleEffect(activePullSlot == .closeTab ? (isArmed ? 1.16 : 1.06) : 0.92)
-                    .opacity(sideReveal * (activePullSlot == .closeTab ? 1.0 : 0.62) * (isCommitting && activePullSlot != .closeTab ? 0.0 : 1.0))
+                    .scaleEffect(activePullSlot == .closeTab ? (isArmed ? 1.16 : 1.06) : (0.78 + 0.14 * sideReveal))
+                    .opacity(sideReveal * (activePullSlot == .closeTab ? 1.0 : 0.64) * (isCommitting && activePullSlot != .closeTab ? 0.0 : 1.0))
             }
             .frame(height: 68)
 
             // Caption only tracks snapped slot (never jumps prematurely!)
             Text(slotLabel(activePullSlot))
                 .font(.caption2.weight(isArmed ? .semibold : .medium))
-                .foregroundStyle(isPriv ? Color.white.opacity(isArmed ? 0.92 : 0.6) : (isArmed ? Color.primary.opacity(0.85) : Color.secondary))
+                .foregroundStyle(isPriv ? Color.white.opacity(isArmed ? 0.92 : 0.6) : (isArmed ? Color.primary.opacity(0.88) : Color.secondary))
                 .offset(x: anchorX)
-                .opacity(isCommitting ? 0.0 : sideReveal)
+                .opacity(isCommitting ? 0.0 : max(0.0, sideReveal))
                 .animation(.spring(response: 0.24, dampingFraction: 0.72), value: activePullSlot)
         }
     }
@@ -560,52 +580,63 @@ struct StartPageView: View {
     }
 
     private func triggerCommitAndAction(_ slot: PullSlot) {
+        isDraggingPull = false
         isCommitting = true
         pullLocked = true
         commitScale = 1.0
         commitOpacity = 1.0
         HapticsManager.shared.success()
 
-        withAnimation(.easeOut(duration: 0.22)) {
+        withAnimation(.easeOut(duration: 0.24)) {
             commitScale = 2.35
             commitOpacity = 0.0
-            trayOpacity = 0.0
         }
 
         switch slot {
         case .newTab:
             _ = appState.createNewTab(isPrivate: isPriv)
         case .reload:
-            Task { _ = await webManager.checkAndApplyAdGuardOTA(force: true) }
+            Task {
+                let updated = await webManager.checkAndApplyAdGuardOTA(force: true)
+                if updated {
+                    appState.showToast("\(tr("shield_ota_updated")) v\(appState.adGuardUpdater.activeVersion)")
+                } else if appState.adGuardUpdater.lastError == nil {
+                    appState.showToast(tr("shield_ota_up_to_date"))
+                }
+            }
         case .closeTab:
             appState.closeTab(id: tab.id)
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) {
             isCommitting = false
             pullVisible = false
             isArmed = false
             pullDepth = 0
             fingerX = 0
+            pullStartedAt = nil
+            armedAt = nil
             activePullSlot = .reload
             commitScale = 1.0
             commitOpacity = 1.0
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
                 pullLocked = false
             }
         }
     }
 
     private func resetPullImmediately() {
-        withAnimation(.easeOut(duration: 0.18)) {
-            trayOpacity = 0.0
+        isDraggingPull = false
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
             isArmed = false
             pullDepth = 0
             fingerX = 0
             activePullSlot = .reload
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-            if !isCommitting && !isArmed && pullDepth == 0 {
+        pullStartedAt = nil
+        armedAt = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
+            if !isCommitting && !isDraggingPull && pullDepth <= 1 {
                 pullVisible = false
             }
         }
@@ -613,6 +644,9 @@ struct StartPageView: View {
 
     private func handlePullBegin() {
         guard !isCommitting, !pullLocked else { return }
+        isDraggingPull = true
+        pullStartedAt = Date()
+        armedAt = nil
         activePullSlot = .reload
         fingerX = 0
         isArmed = false
@@ -621,34 +655,31 @@ struct StartPageView: View {
 
     private func handlePullChange(translation: CGPoint) {
         guard !isCommitting, !pullLocked else { return }
+        if !isDraggingPull {
+            isDraggingPull = true
+            if pullStartedAt == nil { pullStartedAt = Date() }
+        }
         let rawY = max(0, translation.y)
-        // Progressive rubber-band damping so vertical pull feels weighty & controlled
-        let dy = rawY <= 100 ? rawY * 0.88 : 88 + (rawY - 100) * 0.28
+        // Smooth rubber-band damping across longer travel so spin & side reveal are always legible
+        let dy = rawY <= 115 ? rawY * 0.78 : 89.7 + (rawY - 115) * 0.30
         pullDepth = dy
 
         if !pullVisible && dy >= openThreshold {
-            withAnimation(.easeOut(duration: 0.16)) {
-                pullVisible = true
-                trayOpacity = 1.0
-            }
-        } else if pullVisible && dy < 10 {
-            withAnimation(.easeOut(duration: 0.12)) {
-                trayOpacity = 0.0
-                isArmed = false
-            }
+            pullVisible = true
+        } else if pullVisible && dy < 6 {
+            isArmed = false
+            armedAt = nil
+            pullVisible = false
             return
-        } else if pullVisible && trayOpacity < 1.0 {
-            withAnimation(.easeOut(duration: 0.12)) {
-                trayOpacity = 1.0
-            }
         }
 
         guard pullVisible else { return }
 
-        // Layer 2: Armed State threshold with hysteresis
-        let nextArmed = isArmed ? (dy >= armThreshold - 22) : (dy >= armThreshold)
+        // Layer 2: Armed State threshold with generous hysteresis
+        let nextArmed = isArmed ? (dy >= armThreshold - 24) : (dy >= armThreshold)
         if nextArmed != isArmed {
             isArmed = nextArmed
+            armedAt = nextArmed ? Date() : nil
             if nextArmed { HapticsManager.shared.medium() }
         }
 
@@ -678,8 +709,17 @@ struct StartPageView: View {
     }
 
     private func handlePullEnd() {
+        isDraggingPull = false
         guard !isCommitting else { return }
         guard pullVisible && isArmed else {
+            resetPullImmediately()
+            return
+        }
+        // Quick-flick guard: require intentional pull hold or deep drag before executing action
+        let elapsed = Date().timeIntervalSince(pullStartedAt ?? .now)
+        let dwell = Date().timeIntervalSince(armedAt ?? .now)
+        let deepPull = pullDepth >= armThreshold + 18
+        guard deepPull || (elapsed >= 0.16 && dwell >= 0.06) else {
             resetPullImmediately()
             return
         }
@@ -778,33 +818,27 @@ private struct StartPagePullGestureBridge: UIViewRepresentable {
             pan = nil
         }
 
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            false
+        }
+
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard parent.isEnabled,
                   let pan = gestureRecognizer as? UIPanGestureRecognizer,
                   let sv = scrollView else { return false }
 
-            // Strictly only begin when scrolled to the very top
+            // Allow pull reliably whenever scrolled near the top (tolerant to fractional rubber-band settle)
             let topOffset = -sv.adjustedContentInset.top
-            guard sv.contentOffset.y <= topOffset + 1.5 else { return false }
+            guard sv.contentOffset.y <= topOffset + 8.0 else { return false }
 
-            // Must be pulling downward faster than horizontal (fallback to translation for slow drags)
-            let v = pan.velocity(in: sv)
+            // Prefer translation vector (less noisy than velocity at initial touch), fall back to velocity.
+            // Horizontal swipes inside Favorites naturally fail the vertical dominance check!
             let t = pan.translation(in: sv)
-            let vy = abs(v.y) > 1 ? v.y : t.y
-            let vx = abs(v.x) > 1 ? v.x : t.x
-            guard vy > 0 && abs(vy) > abs(vx) * 1.15 else { return false }
+            let v = pan.velocity(in: sv)
+            let dy = abs(t.y) >= 2 ? t.y : v.y
+            let dx = abs(t.x) >= 2 ? t.x : v.x
+            guard dy > 0 && abs(dy) > abs(dx) * 1.1 else { return false }
 
-            // Never steal horizontal carousels (e.g., Favorites strip)
-            let location = pan.location(in: sv)
-            if let hit = sv.hitTest(location, with: nil) {
-                var check: UIView? = hit
-                while let v = check, v !== sv {
-                    if let innerSV = v as? UIScrollView, innerSV.contentSize.width > innerSV.bounds.width + 2 {
-                        return false
-                    }
-                    check = v.superview
-                }
-            }
             return true
         }
 

@@ -35,12 +35,16 @@ jobs:
 
       - name: Build Unsigned Release App
         run: |
+          BUILD_NUMBER="${{ github.run_number }}"
+          echo "Building Nvism 1.1.240 (${BUILD_NUMBER})"
           xcodebuild \
             -project NviryaBrowser.xcodeproj \
             -scheme NviryaBrowser \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build/DerivedData \
+            MARKETING_VERSION=1.1.240 \
+            CURRENT_PROJECT_VERSION="${BUILD_NUMBER}" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -50,13 +54,19 @@ jobs:
       - name: Package Unsigned IPA
         run: |
           set -euo pipefail
-          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/Nvirya Browser.app"
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/Nvism.app"
           if [ ! -d "$APP_PATH" ]; then
             APP_PATH=$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
           fi
           if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
             echo "Error: Built .app bundle not found!"
             exit 1
+          fi
+          PLIST="$APP_PATH/Info.plist"
+          if [ -f "$PLIST" ]; then
+            VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST" 2>/dev/null || echo "unknown")
+            BLD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$PLIST" 2>/dev/null || echo "unknown")
+            echo "Packaged version: ${VER} (${BLD})"
           fi
           mkdir -p build/ipa/Payload
           cp -R "$APP_PATH" build/ipa/Payload/

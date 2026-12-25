@@ -289,7 +289,7 @@ final class AdGuardScriptUpdater: ObservableObject {
     }
 
     private func currentAppVersion() -> String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.0.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.240"
     }
 
     private func saveMetadata() {
