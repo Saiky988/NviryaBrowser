@@ -621,7 +621,7 @@ struct StartPageView: View {
 
     private func handlePullChange(translation: CGPoint) {
         guard !isCommitting, !pullLocked else { return }
-        let rawY = max(0, translation.height)
+        let rawY = max(0, translation.y)
         // Progressive rubber-band damping so vertical pull feels weighty & controlled
         let dy = rawY <= 100 ? rawY * 0.88 : 88 + (rawY - 100) * 0.28
         pullDepth = dy
@@ -653,7 +653,7 @@ struct StartPageView: View {
         }
 
         // Layer 1: Continuous rubber-band + Magnetic detent (~65% threshold)
-        let clampedX = max(-slotSpacing * 1.15, min(slotSpacing * 1.15, translation.width))
+        let clampedX = max(-slotSpacing * 1.15, min(slotSpacing * 1.15, translation.x))
         fingerX = clampedX
 
         let currentAnchor = activePullSlot.centerX(spacing: slotSpacing)
