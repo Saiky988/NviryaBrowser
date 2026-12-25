@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Chrome iOS-inspired Start Page for Nvism with a true 3-layer Pull-to-Refresh gesture:
 /// 1. Magnetic detent (~65% threshold) + elastic rubber-band pill stretch
@@ -22,14 +23,13 @@ struct StartPageView: View {
     @State private var commitOpacity: Double = 1.0
     @State private var trayOpacity: Double = 0.0       // smooth fade in/out for entire tray
     @State private var pullLocked = false              // prevents double-trigger during cooldown
-    @State private var isAtTop = true
     @State private var fingerX: CGFloat = 0            // continuous finger X relative to center
     @State private var activePullSlot: PullSlot = .reload
 
     private let slotSpacing: CGFloat = 94
-    private let snapThreshold: CGFloat = 60            // ~64% of slotSpacing (magnetic detent)
-    private let openThreshold: CGFloat = 24            // tray starts appearing smoothly
-    private let armThreshold: CGFloat = 76             // vertical pull required to arm action
+    private let snapThreshold: CGFloat = 61            // ~65% of slotSpacing (magnetic detent)
+    private let openThreshold: CGFloat = 20            // tray starts appearing smoothly
+    private let armThreshold: CGFloat = 72             // vertical pull required to arm action
 
     private enum PullSlot: Int {
         case newTab = -1
@@ -396,89 +396,21 @@ struct StartPageView: View {
                     .buttonStyle(.plain)
                     .padding(.top, 2)
                 }
+                .background {
+                    StartPagePullGestureBridge(
+                        isEnabled: !isCommitting && !pullLocked,
+                        onBegin: handlePullBegin,
+                        onChange: handlePullChange,
+                        onEnd: handlePullEnd,
+                        onCancel: resetPullImmediately
+                    )
+                }
                 .frame(maxWidth: isPC ? 640 : .infinity)
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 24)
             }
-                .offset(y: contentShiftY)
-                .animation(.interactiveSpring(response: 0.24, dampingFraction: 0.86), value: contentShiftY)
-                .onScrollGeometryChange(for: CGFloat.self) { geo in
-                    geo.contentOffset.y + geo.contentInsets.top
-                } action: { _, offset in
-                    isAtTop = offset <= 2
-                    if offset > 8 && !isCommitting {
-                        if pullVisible { resetPullImmediately() }
-                        pullLocked = false
-                    }
-                }
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 10)
-                        .onChanged { value in
-                            guard !isCommitting, !pullLocked else { return }
-                            let dy = value.translation.height
-                            let dx = value.translation.width
-
-                            if !pullVisible {
-                                guard isAtTop && dy > 16 else { return }
-                                pullDepth = dy
-                                if dy >= openThreshold {
-                                    activePullSlot = .reload
-                                    fingerX = 0
-                                    withAnimation(.easeOut(duration: 0.18)) {
-                                        pullVisible = true
-                                        trayOpacity = 1.0
-                                    }
-                                }
-                                return
-                            }
-
-                            if dy < 14 {
-                                resetPullImmediately()
-                                return
-                            }
-
-                            pullDepth = dy
-
-                            // Layer 2: Armed State threshold with hysteresis
-                            let nextArmed = isArmed ? (dy >= armThreshold - 22) : (dy >= armThreshold)
-                            if nextArmed != isArmed {
-                                isArmed = nextArmed
-                                if nextArmed { HapticsManager.shared.medium() }
-                            }
-
-                            // Layer 1: Rubber-band stretch + Magnetic detent (~64% threshold)
-                            let clampedX = max(-slotSpacing * 1.15, min(slotSpacing * 1.15, dx))
-                            fingerX = clampedX
-
-                            let currentAnchor = activePullSlot.centerX(spacing: slotSpacing)
-                            let deltaFromAnchor = clampedX - currentAnchor
-                            var targetSlot = activePullSlot
-
-                            if activePullSlot == .reload {
-                                if deltaFromAnchor <= -snapThreshold { targetSlot = .newTab }
-                                else if deltaFromAnchor >= snapThreshold { targetSlot = .closeTab }
-                            } else if activePullSlot == .newTab {
-                                if deltaFromAnchor >= snapThreshold { targetSlot = .reload }
-                            } else if activePullSlot == .closeTab {
-                                if deltaFromAnchor <= -snapThreshold { targetSlot = .reload }
-                            }
-
-                            if targetSlot != activePullSlot {
-                                withAnimation(.spring(response: 0.26, dampingFraction: 0.62)) {
-                                    activePullSlot = targetSlot
-                                }
-                                HapticsManager.shared.select()
-                            }
-                        }
-                        .onEnded { _ in
-                            guard !isCommitting else { return }
-                            guard pullVisible && isArmed else {
-                                resetPullImmediately()
-                                return
-                            }
-                            triggerCommitAndAction(activePullSlot)
-                        }
-                )
+            .offset(y: contentShiftY)
+            .animation(.interactiveSpring(response: 0.24, dampingFraction: 0.86), value: contentShiftY)
 
                 // Full-width unclipped overlay tray inside safe area (NEVER clipped, zero scroll jump!)
                 if pullVisible || isCommitting {
@@ -555,15 +487,15 @@ struct StartPageView: View {
 
     private var chromeThreeLayerPullBar: some View {
         let anchorX = activePullSlot.centerX(spacing: slotSpacing)
-        let rubberDelta = (fingerX - anchorX) * 0.55 // rubber-band resistance toward next detent
-        let clampedStretch = max(-slotSpacing * 0.72, min(slotSpacing * 0.72, rubberDelta))
+        let rubberDelta = (fingerX - anchorX) * 0.42 // gentle rubber-band toward next detent
+        let clampedStretch = max(-slotSpacing * 0.56, min(slotSpacing * 0.56, rubberDelta))
 
         // Pill base size swells clearly in Layer 2 (Armed state)
         let baseDiameter: CGFloat = isArmed ? 64 : 50
         let stretchAmt = abs(clampedStretch)
         let pillWidth = isCommitting ? baseDiameter : (baseDiameter + stretchAmt)
-        let pillHeight = isCommitting ? baseDiameter : max(42, baseDiameter - stretchAmt * 0.14)
-        let pillCenterX = isCommitting ? anchorX : (anchorX + clampedStretch * 0.5)
+        let pillHeight = isCommitting ? baseDiameter : max(44, baseDiameter - stretchAmt * 0.14)
+        let pillCenterX = isCommitting ? anchorX : (anchorX + clampedStretch * 0.45)
 
         let rotateDeg = min(45.0, max(0.0, Double((pullDepth - openThreshold) / max(1, armThreshold - openThreshold)) * 45.0))
         let sideReveal = min(1.0, max(0.0, Double((pullDepth - openThreshold) / 30.0)))
@@ -679,6 +611,81 @@ struct StartPageView: View {
         }
     }
 
+    private func handlePullBegin() {
+        guard !isCommitting, !pullLocked else { return }
+        activePullSlot = .reload
+        fingerX = 0
+        isArmed = false
+        pullDepth = 0
+    }
+
+    private func handlePullChange(translation: CGPoint) {
+        guard !isCommitting, !pullLocked else { return }
+        let rawY = max(0, translation.height)
+        // Progressive rubber-band damping so vertical pull feels weighty & controlled
+        let dy = rawY <= 100 ? rawY * 0.88 : 88 + (rawY - 100) * 0.28
+        pullDepth = dy
+
+        if !pullVisible && dy >= openThreshold {
+            withAnimation(.easeOut(duration: 0.16)) {
+                pullVisible = true
+                trayOpacity = 1.0
+            }
+        } else if pullVisible && dy < 10 {
+            withAnimation(.easeOut(duration: 0.12)) {
+                trayOpacity = 0.0
+                isArmed = false
+            }
+            return
+        } else if pullVisible && trayOpacity < 1.0 {
+            withAnimation(.easeOut(duration: 0.12)) {
+                trayOpacity = 1.0
+            }
+        }
+
+        guard pullVisible else { return }
+
+        // Layer 2: Armed State threshold with hysteresis
+        let nextArmed = isArmed ? (dy >= armThreshold - 22) : (dy >= armThreshold)
+        if nextArmed != isArmed {
+            isArmed = nextArmed
+            if nextArmed { HapticsManager.shared.medium() }
+        }
+
+        // Layer 1: Continuous rubber-band + Magnetic detent (~65% threshold)
+        let clampedX = max(-slotSpacing * 1.15, min(slotSpacing * 1.15, translation.width))
+        fingerX = clampedX
+
+        let currentAnchor = activePullSlot.centerX(spacing: slotSpacing)
+        let deltaFromAnchor = clampedX - currentAnchor
+        var targetSlot = activePullSlot
+
+        if activePullSlot == .reload {
+            if deltaFromAnchor <= -snapThreshold { targetSlot = .newTab }
+            else if deltaFromAnchor >= snapThreshold { targetSlot = .closeTab }
+        } else if activePullSlot == .newTab {
+            if deltaFromAnchor >= snapThreshold { targetSlot = .reload }
+        } else if activePullSlot == .closeTab {
+            if deltaFromAnchor <= -snapThreshold { targetSlot = .reload }
+        }
+
+        if targetSlot != activePullSlot {
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.62)) {
+                activePullSlot = targetSlot
+            }
+            HapticsManager.shared.select()
+        }
+    }
+
+    private func handlePullEnd() {
+        guard !isCommitting else { return }
+        guard pullVisible && isArmed else {
+            resetPullImmediately()
+            return
+        }
+        triggerCommitAndAction(activePullSlot)
+    }
+
     private func shortcutTile(symbol: String, title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 8) {
@@ -700,5 +707,123 @@ struct StartPageView: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(NVSpringButtonStyle(scale: 0.92))
+    }
+}
+
+// MARK: - Exclusive UIKit Pan Gesture Bridge (Prevents UIScrollView fighting & premature .onEnded!)
+
+private struct StartPagePullGestureBridge: UIViewRepresentable {
+    var isEnabled: Bool
+    var onBegin: () -> Void
+    var onChange: (CGPoint) -> Void
+    var onEnd: () -> Void
+    var onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.isUserInteractionEnabled = false
+        v.backgroundColor = .clear
+        return v
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.parent = self
+        DispatchQueue.main.async {
+            context.coordinator.attachIfNeeded(from: uiView)
+        }
+    }
+
+    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: StartPagePullGestureBridge
+        private weak var scrollView: UIScrollView?
+        private var pan: UIPanGestureRecognizer?
+
+        init(parent: StartPagePullGestureBridge) {
+            self.parent = parent
+        }
+
+        func attachIfNeeded(from view: UIView) {
+            guard scrollView == nil else { return }
+            var current: UIView? = view.superview
+            while let candidate = current {
+                if let sv = candidate as? UIScrollView {
+                    let g = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+                    g.name = "nvismStartPagePullPan"
+                    g.delegate = self
+                    g.cancelsTouchesInView = true
+                    sv.addGestureRecognizer(g)
+                    // ScrollView pan strictly yields whenever our vertical-at-top pull begins!
+                    sv.panGestureRecognizer.require(toFail: g)
+                    self.scrollView = sv
+                    self.pan = g
+                    break
+                }
+                current = candidate.superview
+            }
+        }
+
+        func detach() {
+            if let sv = scrollView, let g = pan {
+                sv.removeGestureRecognizer(g)
+            }
+            scrollView = nil
+            pan = nil
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard parent.isEnabled,
+                  let pan = gestureRecognizer as? UIPanGestureRecognizer,
+                  let sv = scrollView else { return false }
+
+            // Strictly only begin when scrolled to the very top
+            let topOffset = -sv.adjustedContentInset.top
+            guard sv.contentOffset.y <= topOffset + 1.5 else { return false }
+
+            // Must be pulling downward faster than horizontal (fallback to translation for slow drags)
+            let v = pan.velocity(in: sv)
+            let t = pan.translation(in: sv)
+            let vy = abs(v.y) > 1 ? v.y : t.y
+            let vx = abs(v.x) > 1 ? v.x : t.x
+            guard vy > 0 && abs(vy) > abs(vx) * 1.15 else { return false }
+
+            // Never steal horizontal carousels (e.g., Favorites strip)
+            let location = pan.location(in: sv)
+            if let hit = sv.hitTest(location, with: nil) {
+                var check: UIView? = hit
+                while let v = check, v !== sv {
+                    if let innerSV = v as? UIScrollView, innerSV.contentSize.width > innerSV.bounds.width + 2 {
+                        return false
+                    }
+                    check = v.superview
+                }
+            }
+            return true
+        }
+
+        @objc private func handlePan(_ g: UIPanGestureRecognizer) {
+            guard let sv = scrollView else { return }
+            let translation = g.translation(in: sv)
+            switch g.state {
+            case .began:
+                parent.onBegin()
+                parent.onChange(translation)
+            case .changed:
+                parent.onChange(translation)
+            case .ended:
+                parent.onEnd()
+            case .cancelled, .failed:
+                parent.onCancel()
+            default:
+                break
+            }
+        }
     }
 }
